@@ -13,7 +13,13 @@ Turn on **Enable Mic** to mix the system default input with VLC. The switch star
 
 The app mixes audio on a separate stereo 48 kHz null sink and exposes its monitor as `Whale_Concert_Mic`. It checks for new Pulse-compatible VLC and game streams every 400 ms, including Steam Voice. While TF2 playback is present it also recognizes Steam’s mono 24 kHz Capture Stream. This stream can reject normal device switches, so Whale Concert uses pw-dump and pw-link to connect the virtual mic directly and restore the previous ports on stop. The Steam overlay voice test uses a separate input. It never presses a voice key or requests a change to the system defaults. A newly opened stream may briefly use its original device. Use a hardware mute if you need to guarantee microphone privacy. If your game uses a different stream name or native PipeWire, choose **Whale_Concert_Mic** for its recording stream in KDE's audio mixer while the game is recording. Keep the physical microphone as the system default.
 
-The app remembers original devices for streams it moves. Stop and normal exit restore available devices and remove its temporary modules. If killed forcibly, start routing again to reclaim leftover modules. The app uses no network services.
+The app remembers original devices for streams it moves. Stop and normal exit restore available devices and remove its temporary modules. If killed forcibly, start routing again to reclaim leftover modules. Ordinary routing stays local.
+
+## Kogasa SourceTV
+
+Join Kogasa, select **Broadcast VLC via Kogasa SourceTV** and click **Start broadcast**. VLC music goes to eligible players without push-to-talk. Your regular TF2 microphone stays separate. Disable **Hear VLC on this PC** to monitor only the in-game audio. Click **Stop broadcast** when done, even if you leave the game. The desktop connection is independent of the game session.
+
+This optional mode requires an existing authorized SSH key and verified host for kogasa@kogasa.tf, Python 3 on the host and the Source Micspam plugin with its extension. It sends mono 24 kHz signed PCM from the music mix via SSH to the private socket for port 27015. The destination indicator confirms transport only. In TF2, run `sm_sourcemic` to check delivery, or type `mute` or `!mute` in chat for a personal 12-hour toggle. Set `WHALE_CONCERT_SOURCETV=1` to preselect this mode without starting a broadcast.
 
 ## Install
 
@@ -21,7 +27,7 @@ Use a current stable Rust toolchain and GTK 4.8 or newer. On Arch Linux the runt
 
 ## Verify
 
-Run `cargo test --release --locked` for routing selectors. From the checkout root, `tests/smoke.sh` drives the GTK window under Xvfb on a private PipeWire and D-Bus session. It uses VLC, FFmpeg, a 997 Hz tone and surrogate TF2 and locked Steam recording streams. It checks signal, unrelated recording isolation, local monitor creation, stop, restart and close. It needs Python 3, Xvfb, xauth, a C compiler, X11 and Xtst headers and the PulseAudio command-line utilities. The automated clicks assume Adwaita at normal scale. No game server is contacted.
+Run `cargo test --release --locked` for routing selectors. From the checkout root, `tests/smoke.sh` drives the GTK window under Xvfb on a private PipeWire and D-Bus session. It uses VLC, FFmpeg, a 997 Hz tone and surrogate TF2 and locked Steam recording streams. It checks signal, unrelated recording isolation, local monitor creation, stop, restart and close. It needs Python 3, Xvfb, xauth, a C compiler, X11 and Xtst headers and the PulseAudio command-line utilities. The broadcast test replaces SSH with a local recorder and checks that the music is present while the microphone tone stays out. The automated clicks assume Adwaita at normal scale. No game server is contacted.
 
 ## Mic level
 

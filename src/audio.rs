@@ -158,12 +158,13 @@ pub struct Route {
     input: Option<(String, String)>,
     music: String,
     levels: [Option<i32>; 2],
+    broadcast: Option<crate::broadcast::Broadcast>,
     closed: bool,
     game: bool,
     links: crate::links::Links,
 }
 impl Route {
-    pub fn start() -> Result<Self> {
+    pub fn start(remote: bool) -> Result<Self> {
         cleanup_modules()?;
         let mut route = Self::default();
         module(&[
@@ -186,6 +187,10 @@ impl Route {
         ])?;
         wait_for(true, "whale_concert_mix")?;
         route.music = mix_input(TAP, "Music")?;
+        if remote {
+            route.broadcast = Some(crate::broadcast::Broadcast::start()?);
+            return Ok(route);
+        }
         module(&[
             "load-module",
             "module-remap-source",
@@ -198,7 +203,7 @@ impl Route {
         Ok(route)
     }
     pub fn settings(&mut self, monitor: bool, level: i32, mic: bool, voice: i32) -> Result<()> {
-        let source = if mic {
+        let source = if mic && self.broadcast.is_none() {
             Some(pa(&["get-default-source"])?)
         } else {
             None
@@ -335,7 +340,10 @@ impl Route {
             (true, _) => "Connected",
             _ => "Waiting for audio",
         };
-        let tf = if self.sync(false, false)?.0 {
+        let tf = if let Some(stream) = self.broadcast.as_mut() {
+            stream.check()?;
+            "Kogasa SourceTV"
+        } else if self.sync(false, false)?.0 {
             "Connected"
         } else {
             "Waiting for mic"
@@ -343,6 +351,7 @@ impl Route {
         Ok((vlc, tf))
     }
     pub fn stop(mut self) -> Result<()> {
+        self.broadcast.take();
         let restore = self.links.restore();
         let _ = self.sync(false, true);
         let _ = self.sync(true, true);
@@ -353,6 +362,7 @@ impl Route {
 }
 impl Drop for Route {
     fn drop(&mut self) {
+        self.broadcast.take();
         if !self.closed {
             let _ = self.links.restore();
             let _ = cleanup_modules();

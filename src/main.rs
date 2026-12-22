@@ -1,4 +1,5 @@
 mod audio;
+mod broadcast;
 mod history;
 mod links;
 mod shortcuts;
@@ -13,7 +14,7 @@ use std::{sync::mpsc, thread, time::Duration};
 
 enum Request {
     Quit,
-    Start,
+    Start(bool),
     Stop,
     Settings(bool, i32, bool, i32),
 }
@@ -45,7 +46,7 @@ fn worker(rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Status>) {
                 });
                 continue;
             }
-            Ok(Request::Start) if active.is_none() => match Route::start() {
+            Ok(Request::Start(remote)) if active.is_none() => match Route::start(remote) {
                 Ok(route) => active = Some(route),
                 Err(e) => {
                     let _ = tx.send(Status::Error(e));
@@ -151,11 +152,11 @@ fn ui(
         let state = label("Idle", "muted");
         b.append(&state);
         panel.append(&b);
-        state
+        (left, state)
     };
-    let vlc = row("VLC player");
+    let (_, vlc) = row("VLC player");
     panel.append(&gtk::Separator::new(Horizontal));
-    let tf = row("Game mic");
+    let (target_label, tf) = row("Game mic");
     root.append(&panel);
     let mix = gtk::Box::new(Vertical, 6);
     let level = gtk::Scale::with_range(Horizontal, 0., 100., 1.);
@@ -209,6 +210,9 @@ fn ui(
     input_row.append(&name);
     input_row.append(&mic);
     mix.append(&input_row);
+    let remote = gtk::CheckButton::with_label("Broadcast VLC via Kogasa SourceTV");
+    remote.set_margin_top(6);
+    mix.append(&remote);
     root.append(&mix);
     let info = label(
         "Play music in VLC and hold your TF2 voice key.\nEnable Mic adds your default input.",
@@ -290,15 +294,42 @@ fn ui(
     monitor.connect_active_notify(move |_| settings());
     let sender = tx.clone();
     let msg = info.clone();
+    const HELP: &str =
+        "Play music in VLC and hold your TF2 voice key.\nEnable Mic adds your default input.";
+    const RADIO: &str = "VLC broadcasts to Kogasa without push-to-talk. Your TF2 mic stays separate. Type !mute to toggle.";
+    let switch = remote.clone();
+    let feedback = info.clone();
+    let mic_switch = mic.clone();
+    let title_gain = head.first_child().unwrap().downcast::<Label>().unwrap();
+    let action_button = go.clone();
+    remote.connect_toggled(move |r| {
+        let on = r.is_active();
+        if on {
+            mic_switch.set_active(false);
+        }
+        input_row.set_visible(!on);
+        target_label.set_text(if on { "Destination" } else { "Game mic" });
+        action_button.set_label(if on {
+            "Start broadcast"
+        } else {
+            "Start routing"
+        });
+        title_gain.set_label(if on { "Music Level" } else { "Mic Level" });
+        feedback.set_text(if on { RADIO } else { HELP });
+    });
+    if std::env::var_os("WHALE_CONCERT_SOURCETV").is_some() {
+        remote.set_active(true);
+    }
     let hook = go.connect_toggled(move |b| {
         b.set_sensitive(false);
+        switch.set_sensitive(false);
         msg.set_text(if b.is_active() {
             "Connecting audio…"
         } else {
             "Restoring audio…"
         });
         let _ = sender.send(if b.is_active() {
-            Request::Start
+            Request::Start(switch.is_active())
         } else {
             Request::Stop
         });
@@ -311,10 +342,12 @@ fn ui(
             go.set_active(live);
             go.unblock_signal(&hook);
             go.set_sensitive(true);
-            go.set_label(if live {
-                "Stop routing"
-            } else {
-                "Start routing"
+            remote.set_sensitive(!live);
+            go.set_label(match (remote.is_active(), live) {
+                (true, true) => "Stop broadcast",
+                (true, false) => "Start broadcast",
+                (false, true) => "Stop routing",
+                (false, false) => "Start routing",
             });
             if live {
                 badge.add_css_class("on")
@@ -324,10 +357,18 @@ fn ui(
             badge.set_text(if live { "ON" } else { "OFF" });
             vlc.set_text("Idle");
             tf.set_text("Idle");
-            match state{
-                Status::Off=>info.set_text("Play music in VLC and hold your TF2 voice key.\nEnable Mic adds your default input."),
-                Status::Live(a,b)=>{vlc.set_text(a);tf.set_text(b);info.set_text("Wait for Game mic to connect, then hold your TF2 voice key to transmit.");}
-                Status::Error(e)=>info.set_text(&e)
+            match state {
+                Status::Off => info.set_text(if remote.is_active() { RADIO } else { HELP }),
+                Status::Live(a, b) => {
+                    vlc.set_text(a);
+                    tf.set_text(b);
+                    info.set_text(if remote.is_active() {
+                        RADIO
+                    } else {
+                        "Wait for Game mic to connect, then hold your TF2 voice key to transmit."
+                    });
+                }
+                Status::Error(e) => info.set_text(&e),
             }
         }
         glib::ControlFlow::Continue
@@ -341,7 +382,9 @@ fn ui(
     });
     window.set_child(Some(&root));
     window.present();
-    if std::env::var_os("WHALE_CONCERT_START").is_some() {
+    if std::env::var_os("WHALE_CONCERT_START").is_some()
+        && std::env::var_os("WHALE_CONCERT_SOURCETV").is_none()
+    {
         if let Ok(v) = std::env::var("WHALE_CONCERT_LEVEL")
             && let Ok(n) = v.parse::<u8>()
         {

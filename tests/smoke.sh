@@ -3,7 +3,7 @@ set -euo pipefail
 if [[ ${1-} != inner ]]; then
   cargo build --release --locked
   t=$(mktemp -d)
-  trap 'rm -r "$t"' EXIT
+  trap 'sleep 1; rm -rf -- "$t"' EXIT
   cc tests/ui.c -lX11 -lXtst -o "$t/ui"
   XDG_RUNTIME_DIR="$t" XDG_CONFIG_HOME="$t/config" XDG_STATE_HOME="$t/state" XDG_CACHE_HOME="$t/cache" \
     xvfb-run -a -s '-screen 0 600x640x24' dbus-run-session -- bash "$0" inner
@@ -13,7 +13,7 @@ t=$XDG_RUNTIME_DIR
 [[ -x $t/ui && $t == /tmp/tmp.* ]]
 export PIPEWIRE_RUNTIME_DIR="$t" PULSE_SERVER="unix:$t/pulse/native" GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none GTK_THEME=Adwaita
 export NO_AT_BRIDGE=1
-unset WAYLAND_DISPLAY
+unset WAYLAND_DISPLAY WHALE_CONCERT_START WHALE_CONCERT_SOURCETV
 mkdir -p "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d"
 echo 'wireplumber.profiles = { main = { monitor.alsa = disabled monitor.bluez = disabled monitor.v4l2 = disabled monitor.libcamera = disabled } }' > "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d/99-test.conf"
 trap 'jobs -pr | xargs -r kill 2>/dev/null || true; wait' EXIT
@@ -35,14 +35,14 @@ ffmpeg -loglevel error -f lavfi -i 'sine=frequency=997:duration=65' "$t/test.wav
 target/release/whale-concert &
 app=$!
 sleep 2
-"$t/ui" 190 451
+"$t/ui" 190 491
 sleep 1
 pactl list short sources
 pactl list short sources|grep -q whale_concert_mic
-PULSE_PROP='application.process.binary=tf_linux64' parec --client-name='Team Fortress 2' --raw --format=s16le --channels=1 --rate=48000 >"$t/mic" &
+PULSE_PROP='application.process.binary=tf_linux64' parec --latency-msec=40 --client-name='Team Fortress 2' --raw --format=s16le --channels=1 --rate=48000 >"$t/mic" &
 pacat --client-name=tf_linux64 --playback --raw </dev/zero &
-PULSE_PROP='application.process.binary=steam node.dont-reconnect=true' parec --client-name=steam --stream-name='Capture Stream' --raw --format=s16le --channels=1 --rate=24000 >"$t/game" &
-parec --client-name=Unrelated --raw > /dev/null &
+PULSE_PROP='application.process.binary=steam node.dont-reconnect=true' parec --latency-msec=40 --client-name=steam --stream-name='Capture Stream' --raw --format=s16le --channels=1 --rate=24000 >"$t/game" &
+parec --latency-msec=40 --client-name=Unrelated --raw > /dev/null &
 sleep 1
 cvlc -I dummy --extraintf=dbus --no-one-instance --aout=pulse --play-and-exit "$t/test.wav" >"$t/vlc.log" 2>&1 &
 sleep 3
@@ -56,8 +56,8 @@ check active
 "$t/ui" 393 314
 sleep 1
 pactl list short modules|grep Whale_Concert_Monitor
-ffmpeg -loglevel error -f lavfi -i 'sine=frequency=433:duration=16' -ar 48000 -f s16le - | pacat --playback --device=mic_feed --rate=48000 --channels=1 &
-parec -d test_output.monitor --raw --format=s16le --rate=48000 --channels=1 >"$t/hear" &
+ffmpeg -loglevel error -f lavfi -i 'sine=frequency=433:duration=60' -ar 48000 -f s16le - | pacat --playback --device=mic_feed --rate=48000 --channels=1 &
+parec --latency-msec=40 -d test_output.monitor --raw --format=s16le --rate=48000 --channels=1 >"$t/hear" &
 hear_pid=$!
 "$t/ui" 393 347
 sleep 3
@@ -75,10 +75,10 @@ sleep 2
 python3 tests/mix.py "$t" off
 kill "$hear_pid"
 wait "$hear_pid" || true
-"$t/ui" 195 453
+"$t/ui" 195 491
 sleep 1
 check off
-"$t/ui" 195 453
+"$t/ui" 195 491
 sleep 1
 sleep 2
 check active
@@ -109,3 +109,33 @@ PYTEST
 sleep 1
 check off
 echo 'Whale Concert smoke test passed'
+
+# Check broadcast through the actual GUI, substituting a local recorder for SSH.
+mkdir -p "$t/bin"
+cat >"$t/bin/ssh" <<'SCRIPT'
+#!/bin/bash
+[[ "$*" == *kogasa@kogasa.tf* && "$*" == *micspam-27015.sock* ]] || exit 1
+printf READY
+exec cat > "$XDG_RUNTIME_DIR/broadcast"
+SCRIPT
+chmod +x "$t/bin/ssh"
+PATH="$t/bin:$PATH" WHALE_CONCERT_SOURCETV=1 target/release/whale-concert &
+app=$!
+sleep 2
+test ! -f "$t/broadcast"
+"$t/ui" 190 470
+sleep 4
+if pactl list short sources | grep -q whale_concert_mic; then exit 1; fi
+python3 - "$t/broadcast" <<'PYTEST'
+import array, cmath, math, sys
+samples = array.array('h', open(sys.argv[1], 'rb').read())[-24000:]
+assert len(samples) == 24000
+def amplitude(f):
+    return sorted(abs(sum(v*cmath.exp(1j*math.tau*f*i/24000) for i,v in enumerate(samples[k:k+2400]))) / 1200 for k in range(0,24000,2400))[5]
+print("Broadcast", amplitude(997), amplitude(433))
+assert amplitude(997) > 100 and amplitude(433) < 30
+PYTEST
+"$t/ui"
+sleep 1
+check off
+echo 'SourceTV broadcast smoke test passed'
