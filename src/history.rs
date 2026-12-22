@@ -9,7 +9,7 @@ pub struct Event {
     pub level: i32,
 }
 
-fn vlc(bus: &gio::DBusConnection) -> Option<glib::VariantDict> {
+pub(crate) fn vlc(bus: &gio::DBusConnection) -> Option<glib::VariantDict> {
     let reply = bus
         .call_sync(
             Some("org.mpris.MediaPlayer2.vlc"),

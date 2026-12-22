@@ -114,7 +114,11 @@ echo 'Whale Concert smoke test passed'
 mkdir -p "$t/bin"
 cat >"$t/bin/ssh" <<'SCRIPT'
 #!/bin/bash
-[[ "$*" == *kogasa@kogasa.tf* && "$*" == *micspam-27015.sock* ]] || exit 1
+[[ "$*" == *kogasa@kogasa.tf* ]] || exit 1
+if [[ "$*" == *source_micspam.track* ]]; then
+    exec cat >> "$XDG_RUNTIME_DIR/announced"
+fi
+[[ "$*" == *micspam-27015.sock* ]] || exit 1
 printf READY
 exec cat > "$XDG_RUNTIME_DIR/broadcast"
 SCRIPT
@@ -124,7 +128,14 @@ app=$!
 sleep 2
 test ! -f "$t/broadcast"
 "$t/ui" 190 470
-sleep 4
+sleep 2
+test ! -e "$t/announced"
+sleep 3
+python3 - "$t/announced" <<'PY'
+import sys
+from pathlib import Path
+assert Path(sys.argv[1]).read_text() in ('test.wav\n\n', 'test\n\n')
+PY
 if pactl list short sources | grep -q whale_concert_mic; then exit 1; fi
 python3 - "$t/broadcast" <<'PYTEST'
 import array, cmath, math, sys

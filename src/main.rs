@@ -3,6 +3,7 @@ mod broadcast;
 mod history;
 mod links;
 mod shortcuts;
+mod tracks;
 use audio::Route;
 use gtk::{
     Application, ApplicationWindow, Label,

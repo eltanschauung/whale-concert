@@ -19,6 +19,8 @@ The app remembers original devices for streams it moves. Stop and normal exit re
 
 Join Kogasa, select **Broadcast VLC via Kogasa SourceTV** and click **Start broadcast**. VLC music goes to eligible players without push-to-talk. Your regular TF2 microphone stays separate. Disable **Hear VLC on this PC** to monitor only the in-game audio. Click **Stop broadcast** when done, even if you leave the game. The desktop connection is independent of the game session.
 
+During a SourceTV broadcast, Whale Concert reads VLC metadata over MPRIS. After three seconds of continuous playback it sends the title and optional artist to the server for a chat announcement. Tracks skipped sooner are ignored. If a local file lacks a title, its filename without the extension is used. Local routing never sends announcements.
+
 This optional mode requires an existing authorized SSH key and verified host for kogasa@kogasa.tf, Python 3 on the host and the Source Micspam plugin with its extension. It sends mono 24 kHz signed PCM from the music mix via SSH to the private socket for port 27015. The destination indicator confirms transport only. In TF2, run `sm_sourcemic` to check delivery, or type `mute` or `!mute` in chat for a personal 12-hour toggle. Set `WHALE_CONCERT_SOURCETV=1` to preselect this mode without starting a broadcast.
 
 ## Install

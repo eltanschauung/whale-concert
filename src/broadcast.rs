@@ -21,6 +21,7 @@ while True:
 '"#;
 pub struct Broadcast {
     ssh: Child,
+    tracks: Option<mpsc::Sender<()>>,
     capture: Option<Child>,
     pump: Option<thread::JoinHandle<()>>,
 }
@@ -45,6 +46,7 @@ impl Broadcast {
         let mut live = Self {
             ssh,
             capture: None,
+            tracks: None,
             pump: None,
         };
         let mut output = live.ssh.stdout.take().unwrap();
@@ -79,6 +81,9 @@ impl Broadcast {
             let mut frame = [0u8; 960];
             while input.read_exact(&mut frame).is_ok() && sink.write_all(&frame).is_ok() {}
         }));
+        let (stop, rx) = mpsc::channel();
+        live.tracks = Some(stop);
+        thread::spawn(move || crate::tracks::watch(rx));
         Ok(live)
     }
     pub fn check(&mut self) -> Result<(), String> {
@@ -93,6 +98,7 @@ impl Broadcast {
 }
 impl Drop for Broadcast {
     fn drop(&mut self) {
+        self.tracks.take();
         if let Some(mut c) = self.capture.take() {
             let _ = c.kill();
             let _ = c.wait();
