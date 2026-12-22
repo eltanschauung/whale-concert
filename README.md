@@ -20,3 +20,9 @@ Use a current stable Rust toolchain and GTK 4.8 or newer. On Arch Linux the runt
 ## Verify
 
 Run `cargo test --release --locked` for routing selectors. From the checkout root, `tests/smoke.sh` drives the GTK window under Xvfb on a private PipeWire and D-Bus session. It uses VLC, FFmpeg, a 997 Hz tone and surrogate TF2 and locked Steam recording streams. It checks signal, unrelated recording isolation, local monitor creation, stop, restart and close. It needs Python 3, Xvfb, xauth, a C compiler, X11 and Xtst headers and the PulseAudio command-line utilities. The automated clicks assume Adwaita at normal scale. No game server is contacted.
+
+## Global mic level on KDE Wayland
+
+For the Razer Viper V3 Pro on this desktop, run `./enable-wheel.sh` once as the desktop user. It installs a udev rule using sudo and grants that account read access to the specified mouse interface only. This means other processes under the same user can also read that mouse. Keyboard interfaces are excluded. The app checks for the device every three seconds.
+
+Hold the right mouse button and turn the vertical wheel for five percentage points per notch, even in the background. The listener does not consume the click or wheel, so the focused application can still act on them. To remove access, remove /etc/udev/rules.d/91-whale-concert-mouse.rules, reload udev rules and reconnect the mouse.

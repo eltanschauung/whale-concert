@@ -1,5 +1,6 @@
 mod audio;
 mod links;
+mod wheel;
 use audio::Route;
 use gtk::{
     Application, ApplicationWindow, Label,
@@ -183,6 +184,12 @@ fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) 
     });
     let sender = tx.clone();
     let initial_level = level.clone();
+    let wheel_level = level.clone();
+    let (turn, steps) = mpsc::channel();
+    wheel::start(turn);
+    wheel_level.set_tooltip_text(Some(
+        "Hold Mouse 2 and scroll to adjust by 5 percentage points.",
+    ));
     monitor.connect_active_notify(move |m| {
         let _ = sender.send(Request::Settings(m.is_active(), level.value() as i32));
     });
@@ -203,6 +210,9 @@ fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) 
     });
     let start = go.clone();
     let timer = glib::timeout_add_local(Duration::from_millis(90), move || {
+        for delta in steps.try_iter() {
+            wheel_level.set_value((wheel_level.value() + f64::from(delta)).clamp(0., 100.));
+        }
         while let Ok(state) = rx.try_recv() {
             let live = matches!(state, Status::Live(..));
             go.block_signal(&hook);
