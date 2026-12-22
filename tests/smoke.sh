@@ -38,6 +38,8 @@ sleep 1
 pactl list short sources
 pactl list short sources|grep -q whale_concert_mic
 PULSE_PROP='application.process.binary=tf_linux64' parec --client-name='Team Fortress 2' --raw --format=s16le --channels=1 --rate=48000 >"$t/mic" &
+pacat --client-name=tf_linux64 --playback --raw </dev/zero &
+PULSE_PROP='application.process.binary=steam node.dont-reconnect=true' parec --client-name=steam --stream-name='Capture Stream' --raw --format=s16le --channels=1 --rate=24000 >"$t/game" &
 parec --client-name=Unrelated --raw > /dev/null &
 sleep 1
 cvlc -I dummy --no-one-instance --aout=pulse --play-and-exit "$t/test.wav" >"$t/vlc.log" 2>&1 &

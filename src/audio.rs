@@ -36,9 +36,18 @@ fn matches_stream(p: &Value, play: bool) -> bool {
         matches!(
             binary.as_str(),
             "tf_linux64" | "tf_linux" | "tf_win64.exe" | "tf.exe"
-        ) || matches!(app.as_str(), "team fortress 2" | "team fortress 2 - 64 bit")
-            || (matches!(binary.as_str(), "steam" | "steamwebhelper") && app == "steam voice")
+        ) || matches!(
+            app.as_str(),
+            "team fortress 2" | "team fortress 2 - 64 bit" | "tf_linux64"
+        ) || (matches!(binary.as_str(), "steam" | "steamwebhelper") && app == "steam voice")
     }
+}
+fn steam_game(r: &Value) -> bool {
+    let p = &r["properties"];
+    p["application.process.binary"] == "steam"
+        && p["application.name"] == "steam"
+        && p["media.name"] == "Capture Stream"
+        && r["sample_specification"] == "s16le 1ch 24000Hz"
 }
 fn devices(play: bool) -> Result<HashMap<u64, String>> {
     let rows = pa(&["list", "short", if play { "sinks" } else { "sources" }])?;
@@ -105,6 +114,8 @@ pub struct Route {
     monitor: Option<String>,
     level: Option<i32>,
     closed: bool,
+    game: bool,
+    links: crate::links::Links,
 }
 impl Route {
     pub fn start() -> Result<Self> {
@@ -160,12 +171,24 @@ impl Route {
             ("source-outputs", "source", "move-source-output", MIC)
         };
         let rows = list(kind)?;
+        if play {
+            self.game = rows.iter().any(|r| {
+                if r["properties"]["application.name"] == "tf_linux64" {
+                    return true;
+                }
+                matches!(
+                    r["properties"]["application.process.binary"].as_str(),
+                    Some("tf_linux64" | "tf_linux" | "tf_win64.exe" | "tf.exe")
+                )
+            });
+        }
         let mut found = false;
         let mut active = false;
         let mut devs = None;
         for r in &rows {
             let props = &r["properties"];
-            if !matches_stream(props, play) {
+            let steam = !play && steam_game(r);
+            if !matches_stream(props, play) && !(steam && (self.game || restore)) {
                 continue;
             }
             let Some(id) = r["index"].as_u64() else {
@@ -176,6 +199,18 @@ impl Route {
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(id);
             let key = (play, serial);
+            if !play
+                && (props["node.dont-reconnect"] == "true" || props["node.dont-reconnect"] == true)
+            {
+                if !restore
+                    && (r["source"].is_null() || !self.originals.contains_key(&key))
+                    && self.links.route(serial)?
+                {
+                    self.originals.insert(key, String::new());
+                }
+                found |= self.originals.contains_key(&key);
+                continue;
+            }
             if devs.is_none() {
                 devs = Some(devices(play)?)
             }
@@ -223,16 +258,18 @@ impl Route {
         Ok((vlc, tf))
     }
     pub fn stop(mut self) -> Result<()> {
+        let restore = self.links.restore();
         let _ = self.sync(false, true);
         let _ = self.sync(true, true);
         let result = cleanup_modules();
         self.closed = result.is_ok();
-        result
+        restore.and(result)
     }
 }
 impl Drop for Route {
     fn drop(&mut self) {
         if !self.closed {
+            let _ = self.links.restore();
             let _ = cleanup_modules();
         }
     }

@@ -17,11 +17,15 @@ def stream(file,bin,dev,field):
     return [dev[r[field]] for r in rows if r['properties'].get('application.process.binary')==bin]
 assert stream('players','vlc',sinks,'sink')==['whale_concert_bus' if active else 'test_output']
 assert stream('recorders','tf_linux64',sources,'source')==['whale_concert_mic' if active else 'test_mic']
+assert stream('recorders','steam',sources,'source')==['whale_concert_mic' if active else 'test_mic']
+assert any(r['properties'].get('node.dont-reconnect')=='true' for r in json.loads((t/'recorders').read_text()))
 assert stream('recorders','pacat',sources,'source')==['test_mic']
 if active:
     x=array.array('h',(t/'mic').read_bytes())[-24000:]
     tone=2*abs(sum(v*complex(math.cos(i*997*math.tau/48000),math.sin(i*997*math.tau/48000)) for i,v in enumerate(x)))/24000
     print('997 Hz amplitude',tone)
     assert tone>100
+    game=array.array('h',(t/'game').read_bytes())[-12000:]
+    assert 2*abs(sum(v*complex(math.cos(i*997*math.tau/24000),math.sin(i*997*math.tau/24000)) for i,v in enumerate(game)))/12000>100
 else:
     assert 'whale_concert' not in pa('list','short','modules')

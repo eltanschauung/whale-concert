@@ -1,4 +1,5 @@
 mod audio;
+mod links;
 use audio::Route;
 use gtk::{
     Application, ApplicationWindow, Label,
@@ -181,6 +182,7 @@ fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) 
         let _ = sender.send(Request::Settings(sw.is_active(), v));
     });
     let sender = tx.clone();
+    let initial_level = level.clone();
     monitor.connect_active_notify(move |m| {
         let _ = sender.send(Request::Settings(m.is_active(), level.value() as i32));
     });
@@ -199,6 +201,7 @@ fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) 
             Request::Stop
         });
     });
+    let start = go.clone();
     let timer = glib::timeout_add_local(Duration::from_millis(90), move || {
         while let Ok(state) = rx.try_recv() {
             let live = matches!(state, Status::Live(..));
@@ -221,7 +224,7 @@ fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) 
             tf.set_text("Idle");
             match state{
                 Status::Off=>info.set_text("Play music in VLC and hold your TF2 voice key.\nOnly VLC audio goes to the virtual mic."),
-                Status::Live(a,b)=>{vlc.set_text(a);tf.set_text(b);info.set_text("Hold your TF2 voice key to transmit. If needed,\nselect Whale_Concert_Mic as the game input.");}
+                Status::Live(a,b)=>{vlc.set_text(a);tf.set_text(b);info.set_text("Wait for Game mic to connect, then hold your TF2 voice key to transmit.");}
                 Status::Error(e)=>info.set_text(&e)
             }
         }
@@ -236,6 +239,14 @@ fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) 
     });
     window.set_child(Some(&root));
     window.present();
+    if std::env::var_os("WHALE_CONCERT_START").is_some() {
+        if let Ok(v) = std::env::var("WHALE_CONCERT_LEVEL")
+            && let Ok(n) = v.parse::<u8>()
+        {
+            initial_level.set_value(n.min(100) as f64);
+        }
+        start.set_active(true);
+    }
 }
 fn main() {
     let app = Application::builder()
