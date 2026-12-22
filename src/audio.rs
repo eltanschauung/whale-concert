@@ -85,6 +85,29 @@ fn mix_input(source: &str, label: &str) -> Result<String> {
         &format!("sink_input_properties=media.name=Whale_Concert_{label}"),
     ])
 }
+fn set_gain(module: &str, percent: i32) -> Result<()> {
+    for _ in 0..15 {
+        if let Some(index) = list("sink-inputs")?
+            .iter()
+            .find(|r| {
+                r["owner_module"] == module
+                    || r["owner_module"]
+                        .as_u64()
+                        .is_some_and(|n| n.to_string() == module)
+            })
+            .and_then(|r| r["index"].as_u64())
+        {
+            pa(&[
+                "set-sink-input-volume",
+                &index.to_string(),
+                &format!("{percent}%"),
+            ])?;
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    Err("Mixer input did not appear".into())
+}
 fn owned(line: &str) -> bool {
     let mut f = line.split('\t');
     f.next();
@@ -133,7 +156,8 @@ pub struct Route {
     originals: HashMap<(bool, u64), String>,
     monitor: Option<String>,
     input: Option<(String, String)>,
-    level: Option<i32>,
+    music: String,
+    levels: [Option<i32>; 2],
     closed: bool,
     game: bool,
     links: crate::links::Links,
@@ -141,7 +165,7 @@ pub struct Route {
 impl Route {
     pub fn start() -> Result<Self> {
         cleanup_modules()?;
-        let route = Self::default();
+        let mut route = Self::default();
         module(&[
             "load-module",
             "module-null-sink",
@@ -161,7 +185,7 @@ impl Route {
             "channels=2",
         ])?;
         wait_for(true, "whale_concert_mix")?;
-        mix_input(TAP, "Music")?;
+        route.music = mix_input(TAP, "Music")?;
         module(&[
             "load-module",
             "module-remap-source",
@@ -170,9 +194,10 @@ impl Route {
             "source_properties=device.description=Whale_Concert_Mic",
         ])?;
         wait_for(false, MIC)?;
+        pa(&["set-source-volume", MIC, "100%"])?;
         Ok(route)
     }
-    pub fn settings(&mut self, monitor: bool, level: i32, mic: bool) -> Result<()> {
+    pub fn settings(&mut self, monitor: bool, level: i32, mic: bool, voice: i32) -> Result<()> {
         let source = if mic {
             Some(pa(&["get-default-source"])?)
         } else {
@@ -182,6 +207,7 @@ impl Route {
             if let Some((_, id)) = &self.input {
                 pa(&["unload-module", id])?;
                 self.input = None;
+                self.levels[1] = None;
             }
             if let Some(name) = source {
                 if name.is_empty()
@@ -194,9 +220,15 @@ impl Route {
                 self.input = Some((name, id));
             }
         }
-        if self.level != Some(level) {
-            pa(&["set-source-volume", MIC, &format!("{level}%")])?;
-            self.level = Some(level);
+        if self.levels[0] != Some(level) {
+            set_gain(&self.music, level)?;
+            self.levels[0] = Some(level);
+        }
+        if let Some((_, id)) = &self.input
+            && self.levels[1] != Some(voice)
+        {
+            set_gain(id, voice)?;
+            self.levels[1] = Some(voice);
         }
         if monitor && self.monitor.is_none() {
             let sink = pa(&["get-default-sink"])?;

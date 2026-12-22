@@ -44,7 +44,7 @@ pacat --client-name=tf_linux64 --playback --raw </dev/zero &
 PULSE_PROP='application.process.binary=steam node.dont-reconnect=true' parec --client-name=steam --stream-name='Capture Stream' --raw --format=s16le --channels=1 --rate=24000 >"$t/game" &
 parec --client-name=Unrelated --raw > /dev/null &
 sleep 1
-cvlc -I dummy --no-one-instance --aout=pulse --play-and-exit "$t/test.wav" >"$t/vlc.log" 2>&1 &
+cvlc -I dummy --extraintf=dbus --no-one-instance --aout=pulse --play-and-exit "$t/test.wav" >"$t/vlc.log" 2>&1 &
 sleep 3
 check(){
   pactl -f json list sink-inputs >"$t/players"
@@ -56,14 +56,21 @@ check active
 "$t/ui" 393 314
 sleep 1
 pactl list short modules|grep Whale_Concert_Monitor
-ffmpeg -loglevel error -f lavfi -i 'sine=frequency=433:duration=12' -ar 48000 -f s16le - | pacat --playback --device=mic_feed --rate=48000 --channels=1 &
+ffmpeg -loglevel error -f lavfi -i 'sine=frequency=433:duration=16' -ar 48000 -f s16le - | pacat --playback --device=mic_feed --rate=48000 --channels=1 &
 parec -d test_output.monitor --raw --format=s16le --rate=48000 --channels=1 >"$t/hear" &
 hear_pid=$!
 "$t/ui" 393 347
 sleep 3
 pactl list short modules|grep Whale_Concert_Input
 python3 tests/mix.py "$t" on
-"$t/ui" 393 347
+"$t/ui" 29 272
+sleep 2
+python3 tests/mix.py "$t" voice
+"$t/ui" 365 272
+"$t/ui" 29 340
+sleep 2
+python3 tests/mix.py "$t" off
+"$t/ui" 393 415
 sleep 2
 python3 tests/mix.py "$t" off
 kill "$hear_pid"
@@ -86,7 +93,18 @@ check off
 WHALE_CONCERT_START=1 target/release/whale-concert &
 app=$!
 sleep 2
-pactl get-source-volume whale_concert_mic | grep -F " $saved%"
+pactl -f json list sink-inputs | python3 -c 'import json,sys; assert next(i for i in json.load(sys.stdin) if i["properties"].get("media.name")=="Whale_Concert_Music")["volume"]["front-left"]["value_percent"] == sys.argv[1]+"%"' "$saved"
+python3 - "$XDG_CONFIG_HOME/whale-concert/volume.sqlite3" "$saved" <<'PYTEST'
+import sqlite3, sys
+rows = sqlite3.connect(sys.argv[1]).execute(
+    "SELECT channel, level_percent, vlc_volume_percent, song, position_ms FROM volume_events ORDER BY id"
+).fetchall()
+print(rows)
+assert [r[0] for r in rows] == ["music", "music", "microphone", "music"]
+assert rows[0][1] == rows[2][1] == 0 and rows[-1][1] == int(sys.argv[2])
+assert all(r[2] is not None and r[3] == "test.wav" and r[4] > 0 for r in rows)
+assert rows[-1][4] > rows[0][4]
+PYTEST
 "$t/ui"
 sleep 1
 check off

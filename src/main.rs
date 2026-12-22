@@ -1,4 +1,5 @@
 mod audio;
+mod history;
 mod links;
 mod shortcuts;
 use audio::Route;
@@ -14,7 +15,7 @@ enum Request {
     Quit,
     Start,
     Stop,
-    Settings(bool, i32, bool),
+    Settings(bool, i32, bool, i32),
 }
 enum Status {
     Off,
@@ -23,6 +24,7 @@ enum Status {
 }
 
 fn worker(rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Status>) {
+    let mut voice = 85;
     let mut last_live = None;
     let mut active: Option<Route> = None;
     let (mut monitor, mut volume, mut mic) = (false, 85, false);
@@ -50,13 +52,14 @@ fn worker(rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Status>) {
                     continue;
                 }
             },
-            Ok(Request::Settings(m, v, enabled)) => {
+            Ok(Request::Settings(m, v, enabled, input)) => {
+                voice = input;
                 monitor = m;
                 mic = enabled;
                 volume = v;
                 // Avoid running a full graph scan for every pixel of slider travel.
                 if let Some(route) = active.as_mut()
-                    && let Err(e) = route.settings(m, v, enabled)
+                    && let Err(e) = route.settings(m, v, enabled, input)
                 {
                     last_live = None;
                     if let Some(r) = active.take() {
@@ -70,7 +73,7 @@ fn worker(rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Status>) {
         }
         if let Some(route) = active.as_mut() {
             match route
-                .settings(monitor, volume, mic)
+                .settings(monitor, volume, mic, voice)
                 .and_then(|_| route.update())
             {
                 Ok((a, b)) => {
@@ -99,7 +102,12 @@ fn label(text: &str, style: &str) -> Label {
     l.set_xalign(0.);
     l
 }
-fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) {
+fn ui(
+    app: &Application,
+    tx: mpsc::Sender<Request>,
+    rx: mpsc::Receiver<Status>,
+    log: mpsc::Sender<Option<history::Event>>,
+) {
     let window = ApplicationWindow::builder()
         .application(app)
         .title("Whale Concert")
@@ -152,22 +160,38 @@ fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) 
     let mix = gtk::Box::new(Vertical, 6);
     let level = gtk::Scale::with_range(Horizontal, 0., 100., 1.);
     let config = glib::user_config_dir().join("whale-concert");
-    let saved = std::fs::read_to_string(config.join("level"))
-        .ok()
-        .and_then(|s| s.trim().parse::<u8>().ok())
-        .filter(|v| *v <= 100)
-        .unwrap_or(85);
-    level.set_value(f64::from(saved));
-    let _ = tx.send(Request::Settings(false, i32::from(saved), false));
+    let read = |key: &str| {
+        std::fs::read_to_string(config.join(key))
+            .ok()
+            .and_then(|s| s.trim().parse::<i32>().ok())
+            .filter(|v| (0..=100).contains(v))
+            .unwrap_or(85)
+    };
+    let saved = read("level");
+    let voice_saved = read("microphone");
+    level.set_value(saved as f64);
+    let _ = tx.send(Request::Settings(false, saved, false, voice_saved));
     level.set_hexpand(true);
     let val = label(&format!("{saved}%"), "level");
     let head = gtk::Box::new(Horizontal, 8);
-    let gain = label("Mic level", "key");
+    let gain = label("Mic Level", "key");
     gain.set_hexpand(true);
     head.append(&gain);
     head.append(&val);
     mix.append(&head);
     mix.append(&level);
+    let voice = gtk::Scale::with_range(Horizontal, 0., 100., 1.);
+    voice.set_value(voice_saved as f64);
+    let voice_head = gtk::Box::new(Horizontal, 8);
+    let title = label("Mic Level (Microphone)", "key");
+    title.set_hexpand(true);
+    let voice_val = label(&format!("{voice_saved}%"), "level");
+    voice_head.append(&title);
+    voice_head.append(&voice_val);
+    mix.append(&voice_head);
+    mix.append(&voice);
+    voice_head.set_visible(false);
+    voice.set_visible(false);
     let monitor = gtk::Switch::new();
     monitor.set_valign(gtk::Align::Center);
     let line = gtk::Box::new(Horizontal, 8);
@@ -195,46 +219,75 @@ fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) 
     root.append(&info);
     let go = gtk::ToggleButton::with_label("Start routing");
     root.append(&go);
-    let sender = tx.clone();
-    let sw = monitor.clone();
-    let input = mic.clone();
-    level.connect_value_changed(move |scale| {
-        let v = scale.value() as i32;
-        if let Err(e) = std::fs::create_dir_all(&config)
-            .and_then(|_| std::fs::write(config.join("level.tmp"), format!("{v}\n")))
-            .and_then(|_| std::fs::rename(config.join("level.tmp"), config.join("level")))
-        {
-            eprintln!("Cannot save mic level: {e}");
+    let settings = {
+        let widgets = (
+            monitor.downgrade(),
+            level.downgrade(),
+            mic.downgrade(),
+            voice.downgrade(),
+        );
+        let sender = tx.clone();
+        move || {
+            if let (Some(m), Some(l), Some(i), Some(v)) = (
+                widgets.0.upgrade(),
+                widgets.1.upgrade(),
+                widgets.2.upgrade(),
+                widgets.3.upgrade(),
+            ) {
+                let _ = sender.send(Request::Settings(
+                    m.is_active(),
+                    l.value() as i32,
+                    i.is_active(),
+                    v.value() as i32,
+                ));
+            }
         }
-        val.set_label(&format!("{v}%"));
-        let _ = sender.send(Request::Settings(sw.is_active(), v, input.is_active()));
-    });
-    let sender = tx.clone();
+    };
+    for (scale, display, key, channel) in [
+        (&level, val, "level", "music"),
+        (&voice, voice_val, "microphone", "microphone"),
+    ] {
+        let refresh = settings.clone();
+        let config = config.clone();
+        let log = log.clone();
+        scale.connect_value_changed(move |scale| {
+            let v = scale.value() as i32;
+            if log
+                .send(Some(history::Event {
+                    at: std::time::SystemTime::now(),
+                    channel,
+                    level: v,
+                }))
+                .is_err()
+            {
+                eprintln!("Volume history unavailable");
+            }
+            let tmp = config.join(format!("{key}.tmp"));
+            if let Err(e) = std::fs::create_dir_all(&config)
+                .and_then(|_| std::fs::write(&tmp, format!("{v}\n")))
+                .and_then(|_| std::fs::rename(&tmp, config.join(key)))
+            {
+                eprintln!("Cannot save level: {e}");
+            }
+            display.set_label(&format!("{v}%"));
+            refresh();
+        });
+    }
     let initial_level = level.clone();
     if let Err(e) = shortcuts::register(app, &level) {
         eprintln!("KDE shortcuts unavailable: {e}");
     } else {
         head.insert_child_after(&label("Ctrl+−   Ctrl+=", "muted"), Some(&gain));
     }
-    let mic_sender = tx.clone();
-    let slider = level.downgrade();
-    let hear_switch = monitor.downgrade();
+    let refresh = settings.clone();
     mic.connect_active_notify(move |m| {
-        if let (Some(hear), Some(slider)) = (hear_switch.upgrade(), slider.upgrade()) {
-            let _ = mic_sender.send(Request::Settings(
-                hear.is_active(),
-                slider.value() as i32,
-                m.is_active(),
-            ));
-        }
+        let on = m.is_active();
+        gain.set_label(if on { "Mic Level (Music)" } else { "Mic Level" });
+        voice_head.set_visible(on);
+        voice.set_visible(on);
+        refresh();
     });
-    monitor.connect_active_notify(move |m| {
-        let _ = sender.send(Request::Settings(
-            m.is_active(),
-            level.value() as i32,
-            mic.is_active(),
-        ));
-    });
+    monitor.connect_active_notify(move |_| settings());
     let sender = tx.clone();
     let msg = info.clone();
     let hook = go.connect_toggled(move |b| {
@@ -305,6 +358,14 @@ fn main() {
     let (status, rx) = mpsc::channel();
     let worker = thread::spawn(move || worker(requests, status));
     let quit = tx.clone();
+    let (logger, events) = mpsc::channel();
+    let log = logger.clone();
+    let dir = glib::user_config_dir().join("whale-concert");
+    let writer = thread::spawn(move || {
+        if let Err(e) = history::run(dir, events) {
+            eprintln!("Volume history unavailable: {e}");
+        }
+    });
     let init = std::cell::RefCell::new(Some((tx, rx)));
     app.connect_activate(move |app| {
         if let Some(win) = app.active_window() {
@@ -312,7 +373,7 @@ fn main() {
             return;
         }
         if let Some((tx, rx)) = init.borrow_mut().take() {
-            ui(app, tx, rx);
+            ui(app, tx, rx, log.clone());
         }
     });
     for signal in [2, 15] {
@@ -325,6 +386,8 @@ fn main() {
     }
     app.run();
     let _ = quit.send(Request::Quit);
+    let _ = logger.send(None);
+    let _ = writer.join();
     drop(app);
     let _ = worker.join();
 }

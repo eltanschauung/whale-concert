@@ -9,7 +9,7 @@ Route VLC into Team Fortress 2 voice chat from a small Rust and GTK 4 desktop ap
 3. Hold your TF2 push-to-talk key. Allow a moment for the capture stream to connect before playing the part you want to transmit. Use **Mic level** for the virtual microphone and **Hear VLC on this PC** for local monitoring.
 4. Release push-to-talk before stopping routing or quitting. Your normal microphone can become audible again when the route is removed.
 
-Turn on **Enable Mic** to mix the system default input with VLC. The switch starts off on each launch and follows changes to the default input while enabled. **Hear VLC on this PC** monitors music alone. **Mic level** adjusts both together.
+Turn on **Enable Mic** to mix the system default input with VLC. The switch starts off on each launch and follows changes to the default input while enabled. **Hear VLC on this PC** monitors music alone. **Mic Level (Music)** and **Mic Level (Microphone)** adjust the two signals independently. Both settings persist, and the keyboard shortcuts always adjust music.
 
 The app mixes audio on a separate stereo 48 kHz null sink and exposes its monitor as `Whale_Concert_Mic`. It checks for new Pulse-compatible VLC and game streams every 400 ms, including Steam Voice. While TF2 playback is present it also recognizes Steam’s mono 24 kHz Capture Stream. This stream can reject normal device switches, so Whale Concert uses pw-dump and pw-link to connect the virtual mic directly and restore the previous ports on stop. The Steam overlay voice test uses a separate input. It never presses a voice key or requests a change to the system defaults. A newly opened stream may briefly use its original device. Use a hardware mute if you need to guarantee microphone privacy. If your game uses a different stream name or native PipeWire, choose **Whale_Concert_Mic** for its recording stream in KDE's audio mixer while the game is recording. Keep the physical microphone as the system default.
 
@@ -27,6 +27,11 @@ Run `cargo test --release --locked` for routing selectors. From the checkout roo
 
 On KDE Plasma, hold Ctrl and press = to raise Mic level or - to lower it. The global shortcuts adjust by five percentage points while Whale Concert is open and can be reassigned in System Settings → Shortcuts → Whale Concert. They may take precedence over zoom shortcuts in other apps. No special mouse permissions are required.
 
-The slider saves to `$XDG_CONFIG_HOME/whale-concert/level` (normally `~/.config/whale-concert/level`). The first launch defaults to 85%. Routing stays off at startup unless explicitly requested with WHALE_CONCERT_START.
+The app saves music and microphone levels in `level` and `microphone` under `$XDG_CONFIG_HOME/whale-concert` (normally `~/.config/whale-concert`). Each defaults to 85%. Routing stays off at startup unless explicitly requested with WHALE_CONCERT_START.
 
 If you previously installed the Razer mouse rule, remove /etc/udev/rules.d/91-whale-concert-mouse.rules, reload udev rules and reconnect the mouse. This version never reads mouse events.
+
+
+## Local volume history
+
+Each Whale Concert slider or shortcut change adds a row to `volume_events` in `volume.sqlite3` beside the saved levels. Rows include Unix time in milliseconds, channel, new percentage, VLC volume percentage, title, artist and track position in milliseconds. VLC information comes from the primary VLC MPRIS instance. Missing values are NULL. Changes made in VLC itself do not create events. The database is local and has no automatic expiration.
