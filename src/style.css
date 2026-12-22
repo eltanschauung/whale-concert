@@ -1,0 +1,20 @@
+window {background:#0e1d2a; color:#ecf7ff; font: 15px sans-serif;}
+.body {padding:24px;}
+.title {font-size:23px; font-weight:800; letter-spacing:-.6px;}
+.muted {color:#aec5d8; font-size:14px;}
+.badge {background:#24394b; color:#bed0e1; font-size:12px; font-weight:bold; padding:6px 11px; border-radius:16px;}
+.on {background:#174844; color:#84f5d7;}
+.panel {background:#172d3e; border:1px solid #274356; padding:18px; border-radius:16px;}
+.key {font-weight:600;}
+.level {color:#7ce6db;font-weight:700;}
+separator, trough {background:#324c5f;}
+scale {padding:12px 7px 18px;}
+scale trough,scale highlight {min-height:6px; border-radius:12px;}
+scale highlight,switch:checked {background:#65daca;}
+scale slider,switch slider {background:#fff; border:1px solid #fff;}
+switch {border:none; background:#39546c;}
+button.toggle {background:#75ead2; color:#102937; padding:13px; border:0; border-radius:13px; font-size:16px;font-weight:700; box-shadow:none;text-shadow:none;}
+button.toggle:hover {background:#9af5df;}
+button.toggle:checked {background:#ffbe96;}
+scale slider {min-height:16px; min-width:16px;}
+switch slider {min-height:20px; min-width:20px;}

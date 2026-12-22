@@ -1,0 +1,64 @@
+#!/bin/bash
+set -euo pipefail
+if [[ ${1-} != inner ]]; then
+  cargo build --release --locked
+  t=$(mktemp -d)
+  trap 'rm -r "$t"' EXIT
+  cc tests/ui.c -lX11 -lXtst -o "$t/ui"
+  XDG_RUNTIME_DIR="$t" XDG_CONFIG_HOME="$t/config" XDG_STATE_HOME="$t/state" XDG_CACHE_HOME="$t/cache" \
+    xvfb-run -a -s '-screen 0 600x640x24' dbus-run-session -- bash "$0" inner
+  exit
+fi
+t=$XDG_RUNTIME_DIR
+[[ -x $t/ui && $t == /tmp/tmp.* ]]
+export PIPEWIRE_RUNTIME_DIR="$t" PULSE_SERVER="unix:$t/pulse/native" GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none GTK_THEME=Adwaita
+export NO_AT_BRIDGE=1
+unset WAYLAND_DISPLAY
+mkdir -p "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d"
+echo 'wireplumber.profiles = { main = { monitor.alsa = disabled monitor.bluez = disabled monitor.v4l2 = disabled monitor.libcamera = disabled } }' > "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d/99-test.conf"
+trap 'jobs -pr | xargs -r kill 2>/dev/null || true; wait' EXIT
+pipewire >"$t/pw.log" 2>&1 &
+sleep .4
+wireplumber >"$t/wp.log" 2>&1 &
+pipewire-pulse >"$t/pp.log" 2>&1 &
+sleep 1
+pactl load-module module-null-sink sink_name=test_output
+sleep .4
+pactl set-default-sink test_output
+pactl load-module module-remap-source master=test_output.monitor source_name=test_mic
+sleep .4
+pactl set-default-source test_mic
+test "$(pactl get-default-sink)" = test_output
+ffmpeg -loglevel error -f lavfi -i 'sine=frequency=997:duration=35' "$t/test.wav"
+target/release/whale-concert &
+app=$!
+sleep 2
+"$t/ui" 190 410
+sleep 1
+pactl list short sources
+pactl list short sources|grep -q whale_concert_mic
+PULSE_PROP='application.process.binary=tf_linux64' parec --client-name='Team Fortress 2' --raw --format=s16le --channels=1 --rate=48000 >"$t/mic" &
+parec --client-name=Unrelated --raw > /dev/null &
+sleep 1
+cvlc -I dummy --no-one-instance --aout=pulse --play-and-exit "$t/test.wav" >"$t/vlc.log" 2>&1 &
+sleep 3
+check(){
+  pactl -f json list sink-inputs >"$t/players"
+  pactl -f json list source-outputs >"$t/recorders"
+  python3 tests/check.py "$t" "$1"
+}
+check active
+"$t/ui" 393 314
+sleep 1
+pactl list short modules|grep Whale_Concert_Monitor
+"$t/ui" 195 425
+sleep 1
+check off
+"$t/ui" 195 425
+sleep 1
+check active
+"$t/ui"
+sleep 1
+! kill -0 "$app" 2>/dev/null || exit 1
+check off
+echo 'Whale Concert smoke test passed'
