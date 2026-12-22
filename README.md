@@ -21,8 +21,10 @@ Use a current stable Rust toolchain and GTK 4.8 or newer. On Arch Linux the runt
 
 Run `cargo test --release --locked` for routing selectors. From the checkout root, `tests/smoke.sh` drives the GTK window under Xvfb on a private PipeWire and D-Bus session. It uses VLC, FFmpeg, a 997 Hz tone and surrogate TF2 and locked Steam recording streams. It checks signal, unrelated recording isolation, local monitor creation, stop, restart and close. It needs Python 3, Xvfb, xauth, a C compiler, X11 and Xtst headers and the PulseAudio command-line utilities. The automated clicks assume Adwaita at normal scale. No game server is contacted.
 
-## Global mic level on KDE Wayland
+## Mic level
 
-For the Razer Viper V3 Pro on this desktop, run `./enable-wheel.sh` once as the desktop user. It installs a udev rule using sudo and grants that account read access to the specified mouse interface only. This means other processes under the same user can also read that mouse. Keyboard interfaces are excluded. The app checks for the device every three seconds.
+On KDE Plasma, hold Ctrl and press = to raise Mic level or - to lower it. The global shortcuts adjust by five percentage points while Whale Concert is open and can be reassigned in System Settings → Shortcuts → Whale Concert. They may take precedence over zoom shortcuts in other apps. No special mouse permissions are required.
 
-Hold the right mouse button and turn the vertical wheel for five percentage points per notch, even in the background. The listener does not consume the click or wheel, so the focused application can still act on them. To remove access, remove /etc/udev/rules.d/91-whale-concert-mouse.rules, reload udev rules and reconnect the mouse.
+The slider saves to `$XDG_CONFIG_HOME/whale-concert/level` (normally `~/.config/whale-concert/level`). The first launch defaults to 85%. Routing stays off at startup unless explicitly requested with WHALE_CONCERT_START.
+
+If you previously installed the Razer mouse rule, remove /etc/udev/rules.d/91-whale-concert-mouse.rules, reload udev rules and reconnect the mouse. This version never reads mouse events.

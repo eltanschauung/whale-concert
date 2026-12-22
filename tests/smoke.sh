@@ -59,8 +59,19 @@ check off
 "$t/ui" 195 425
 sleep 1
 check active
+"$t/ui" 190 272
+sleep .5
+saved=$(cat "$XDG_CONFIG_HOME/whale-concert/level")
+test "$saved" != 85
 "$t/ui"
 sleep 1
 ! kill -0 "$app" 2>/dev/null || exit 1
+check off
+WHALE_CONCERT_START=1 target/release/whale-concert &
+app=$!
+sleep 2
+pactl get-source-volume whale_concert_mic | grep -F " $saved%"
+"$t/ui"
+sleep 1
 check off
 echo 'Whale Concert smoke test passed'

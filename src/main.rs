@@ -1,6 +1,6 @@
 mod audio;
 mod links;
-mod wheel;
+mod shortcuts;
 use audio::Route;
 use gtk::{
     Application, ApplicationWindow, Label,
@@ -147,9 +147,16 @@ fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) 
     root.append(&panel);
     let mix = gtk::Box::new(Vertical, 6);
     let level = gtk::Scale::with_range(Horizontal, 0., 100., 1.);
-    level.set_value(85.);
+    let config = glib::user_config_dir().join("whale-concert");
+    let saved = std::fs::read_to_string(config.join("level"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u8>().ok())
+        .filter(|v| *v <= 100)
+        .unwrap_or(85);
+    level.set_value(f64::from(saved));
+    let _ = tx.send(Request::Settings(false, i32::from(saved)));
     level.set_hexpand(true);
-    let val = label("85%", "level");
+    let val = label(&format!("{saved}%"), "level");
     let head = gtk::Box::new(Horizontal, 8);
     let gain = label("Mic level", "key");
     gain.set_hexpand(true);
@@ -179,17 +186,22 @@ fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) 
     let sw = monitor.clone();
     level.connect_value_changed(move |scale| {
         let v = scale.value() as i32;
+        if let Err(e) = std::fs::create_dir_all(&config)
+            .and_then(|_| std::fs::write(config.join("level.tmp"), format!("{v}\n")))
+            .and_then(|_| std::fs::rename(config.join("level.tmp"), config.join("level")))
+        {
+            eprintln!("Cannot save mic level: {e}");
+        }
         val.set_label(&format!("{v}%"));
         let _ = sender.send(Request::Settings(sw.is_active(), v));
     });
     let sender = tx.clone();
     let initial_level = level.clone();
-    let wheel_level = level.clone();
-    let (turn, steps) = mpsc::channel();
-    wheel::start(turn);
-    wheel_level.set_tooltip_text(Some(
-        "Hold Mouse 2 and scroll to adjust by 5 percentage points.",
-    ));
+    if let Err(e) = shortcuts::register(app, &level) {
+        eprintln!("KDE shortcuts unavailable: {e}");
+    } else {
+        head.insert_child_after(&label("Ctrl+−   Ctrl+=", "muted"), Some(&gain));
+    }
     monitor.connect_active_notify(move |m| {
         let _ = sender.send(Request::Settings(m.is_active(), level.value() as i32));
     });
@@ -210,9 +222,6 @@ fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) 
     });
     let start = go.clone();
     let timer = glib::timeout_add_local(Duration::from_millis(90), move || {
-        for delta in steps.try_iter() {
-            wheel_level.set_value((wheel_level.value() + f64::from(delta)).clamp(0., 100.));
-        }
         while let Ok(state) = rx.try_recv() {
             let live = matches!(state, Status::Live(..));
             go.block_signal(&hook);
