@@ -73,19 +73,39 @@ fn module(args: &[&str]) -> Result<String> {
     id.parse::<u32>().map_err(|_| "Missing module ID")?;
     Ok(id)
 }
+fn mix_input(source: &str, label: &str) -> Result<String> {
+    module(&[
+        "load-module",
+        "module-loopback",
+        &format!("source={source}"),
+        "sink=whale_concert_mix",
+        "source_dont_move=true",
+        "sink_dont_move=true",
+        "latency_msec=20",
+        &format!("sink_input_properties=media.name=Whale_Concert_{label}"),
+    ])
+}
 fn owned(line: &str) -> bool {
     let mut f = line.split('\t');
     f.next();
     let kind = f.next().unwrap_or("");
     let args = f.next().unwrap_or("");
     match kind {
-        "module-null-sink" => args.starts_with("sink_name=whale_concert_bus "),
+        "module-null-sink" => {
+            args.starts_with("sink_name=whale_concert_bus ")
+                || args.starts_with("sink_name=whale_concert_mix ")
+        }
         "module-remap-source" => {
             args.starts_with("master=whale_concert_bus.monitor source_name=whale_concert_mic ")
+                || args
+                    .starts_with("master=whale_concert_mix.monitor source_name=whale_concert_mic ")
         }
         "module-loopback" => {
             args.starts_with("source=whale_concert_bus.monitor ")
                 && args.contains("Whale_Concert_Monitor")
+                || args.contains(" sink=whale_concert_mix ")
+                    && (args.ends_with("media.name=Whale_Concert_Music")
+                        || args.ends_with("media.name=Whale_Concert_Input"))
         }
         _ => false,
     }
@@ -112,6 +132,7 @@ fn cleanup_modules() -> Result<()> {
 pub struct Route {
     originals: HashMap<(bool, u64), String>,
     monitor: Option<String>,
+    input: Option<(String, String)>,
     level: Option<i32>,
     closed: bool,
     game: bool,
@@ -130,24 +151,56 @@ impl Route {
             "channels=2",
         ])?;
         wait_for(true, BUS)?;
+        // Keep local monitoring upstream of the microphone mix.
+        module(&[
+            "load-module",
+            "module-null-sink",
+            "sink_name=whale_concert_mix",
+            "sink_properties=device.description=Whale_Concert_Mix",
+            "rate=48000",
+            "channels=2",
+        ])?;
+        wait_for(true, "whale_concert_mix")?;
+        mix_input(TAP, "Music")?;
         module(&[
             "load-module",
             "module-remap-source",
-            "master=whale_concert_bus.monitor",
+            "master=whale_concert_mix.monitor",
             "source_name=whale_concert_mic",
             "source_properties=device.description=Whale_Concert_Mic",
         ])?;
         wait_for(false, MIC)?;
         Ok(route)
     }
-    pub fn settings(&mut self, monitor: bool, level: i32) -> Result<()> {
+    pub fn settings(&mut self, monitor: bool, level: i32, mic: bool) -> Result<()> {
+        let source = if mic {
+            Some(pa(&["get-default-source"])?)
+        } else {
+            None
+        };
+        if self.input.as_ref().map(|(name, _)| name) != source.as_ref() {
+            if let Some((_, id)) = &self.input {
+                pa(&["unload-module", id])?;
+                self.input = None;
+            }
+            if let Some(name) = source {
+                if name.is_empty()
+                    || name.ends_with(".monitor")
+                    || name.starts_with("whale_concert_")
+                {
+                    return Err("Select a microphone as the default input in KDE.".into());
+                }
+                let id = mix_input(&name, "Input")?;
+                self.input = Some((name, id));
+            }
+        }
         if self.level != Some(level) {
             pa(&["set-source-volume", MIC, &format!("{level}%")])?;
             self.level = Some(level);
         }
         if monitor && self.monitor.is_none() {
             let sink = pa(&["get-default-sink"])?;
-            if sink == BUS {
+            if sink == BUS || sink == "whale_concert_mix" {
                 return Err("Select your speakers as the default output".into());
             }
             self.monitor = Some(module(&[

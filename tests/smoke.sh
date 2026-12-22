@@ -25,15 +25,17 @@ sleep 1
 pactl load-module module-null-sink sink_name=test_output
 sleep .4
 pactl set-default-sink test_output
-pactl load-module module-remap-source master=test_output.monitor source_name=test_mic
+pactl load-module module-null-sink sink_name=mic_feed
+sleep .3
+pactl load-module module-remap-source master=mic_feed.monitor source_name=test_mic
 sleep .4
 pactl set-default-source test_mic
 test "$(pactl get-default-sink)" = test_output
-ffmpeg -loglevel error -f lavfi -i 'sine=frequency=997:duration=35' "$t/test.wav"
+ffmpeg -loglevel error -f lavfi -i 'sine=frequency=997:duration=65' "$t/test.wav"
 target/release/whale-concert &
 app=$!
 sleep 2
-"$t/ui" 190 410
+"$t/ui" 190 451
 sleep 1
 pactl list short sources
 pactl list short sources|grep -q whale_concert_mic
@@ -49,15 +51,29 @@ check(){
   pactl -f json list source-outputs >"$t/recorders"
   python3 tests/check.py "$t" "$1"
 }
+sleep 2
 check active
 "$t/ui" 393 314
 sleep 1
 pactl list short modules|grep Whale_Concert_Monitor
-"$t/ui" 195 425
+ffmpeg -loglevel error -f lavfi -i 'sine=frequency=433:duration=12' -ar 48000 -f s16le - | pacat --playback --device=mic_feed --rate=48000 --channels=1 &
+parec -d test_output.monitor --raw --format=s16le --rate=48000 --channels=1 >"$t/hear" &
+hear_pid=$!
+"$t/ui" 393 347
+sleep 3
+pactl list short modules|grep Whale_Concert_Input
+python3 tests/mix.py "$t" on
+"$t/ui" 393 347
+sleep 2
+python3 tests/mix.py "$t" off
+kill "$hear_pid"
+wait "$hear_pid" || true
+"$t/ui" 195 453
 sleep 1
 check off
-"$t/ui" 195 425
+"$t/ui" 195 453
 sleep 1
+sleep 2
 check active
 "$t/ui" 190 272
 sleep .5

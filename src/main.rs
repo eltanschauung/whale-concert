@@ -14,7 +14,7 @@ enum Request {
     Quit,
     Start,
     Stop,
-    Settings(bool, i32),
+    Settings(bool, i32, bool),
 }
 enum Status {
     Off,
@@ -25,7 +25,7 @@ enum Status {
 fn worker(rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Status>) {
     let mut last_live = None;
     let mut active: Option<Route> = None;
-    let (mut monitor, mut volume) = (false, 85);
+    let (mut monitor, mut volume, mut mic) = (false, 85, false);
     loop {
         let req = if active.is_some() {
             rx.recv_timeout(Duration::from_millis(400))
@@ -50,12 +50,13 @@ fn worker(rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Status>) {
                     continue;
                 }
             },
-            Ok(Request::Settings(m, v)) => {
+            Ok(Request::Settings(m, v, enabled)) => {
                 monitor = m;
+                mic = enabled;
                 volume = v;
                 // Avoid running a full graph scan for every pixel of slider travel.
                 if let Some(route) = active.as_mut()
-                    && let Err(e) = route.settings(m, v)
+                    && let Err(e) = route.settings(m, v, enabled)
                 {
                     last_live = None;
                     if let Some(r) = active.take() {
@@ -68,7 +69,10 @@ fn worker(rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Status>) {
             _ => {}
         }
         if let Some(route) = active.as_mut() {
-            match route.settings(monitor, volume).and_then(|_| route.update()) {
+            match route
+                .settings(monitor, volume, mic)
+                .and_then(|_| route.update())
+            {
                 Ok((a, b)) => {
                     if last_live != Some((a, b)) {
                         last_live = Some((a, b));
@@ -154,7 +158,7 @@ fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) 
         .filter(|v| *v <= 100)
         .unwrap_or(85);
     level.set_value(f64::from(saved));
-    let _ = tx.send(Request::Settings(false, i32::from(saved)));
+    let _ = tx.send(Request::Settings(false, i32::from(saved), false));
     level.set_hexpand(true);
     let val = label(&format!("{saved}%"), "level");
     let head = gtk::Box::new(Horizontal, 8);
@@ -172,9 +176,18 @@ fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) 
     line.append(&hear);
     line.append(&monitor);
     mix.append(&line);
+    let mic = gtk::Switch::new();
+    mic.set_valign(gtk::Align::Center);
+    mic.set_tooltip_text(Some("Mix the system default input with VLC for TF2."));
+    let input_row = gtk::Box::new(Horizontal, 8);
+    let name = label("Enable Mic", "key");
+    name.set_hexpand(true);
+    input_row.append(&name);
+    input_row.append(&mic);
+    mix.append(&input_row);
     root.append(&mix);
     let info = label(
-        "Play music in VLC and hold your TF2 voice key.\nOnly VLC audio goes to the virtual mic.",
+        "Play music in VLC and hold your TF2 voice key.\nEnable Mic adds your default input.",
         "muted",
     );
     info.set_wrap(true);
@@ -184,6 +197,7 @@ fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) 
     root.append(&go);
     let sender = tx.clone();
     let sw = monitor.clone();
+    let input = mic.clone();
     level.connect_value_changed(move |scale| {
         let v = scale.value() as i32;
         if let Err(e) = std::fs::create_dir_all(&config)
@@ -193,7 +207,7 @@ fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) 
             eprintln!("Cannot save mic level: {e}");
         }
         val.set_label(&format!("{v}%"));
-        let _ = sender.send(Request::Settings(sw.is_active(), v));
+        let _ = sender.send(Request::Settings(sw.is_active(), v, input.is_active()));
     });
     let sender = tx.clone();
     let initial_level = level.clone();
@@ -202,8 +216,24 @@ fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) 
     } else {
         head.insert_child_after(&label("Ctrl+−   Ctrl+=", "muted"), Some(&gain));
     }
+    let mic_sender = tx.clone();
+    let slider = level.downgrade();
+    let hear_switch = monitor.downgrade();
+    mic.connect_active_notify(move |m| {
+        if let (Some(hear), Some(slider)) = (hear_switch.upgrade(), slider.upgrade()) {
+            let _ = mic_sender.send(Request::Settings(
+                hear.is_active(),
+                slider.value() as i32,
+                m.is_active(),
+            ));
+        }
+    });
     monitor.connect_active_notify(move |m| {
-        let _ = sender.send(Request::Settings(m.is_active(), level.value() as i32));
+        let _ = sender.send(Request::Settings(
+            m.is_active(),
+            level.value() as i32,
+            mic.is_active(),
+        ));
     });
     let sender = tx.clone();
     let msg = info.clone();
@@ -242,7 +272,7 @@ fn ui(app: &Application, tx: mpsc::Sender<Request>, rx: mpsc::Receiver<Status>) 
             vlc.set_text("Idle");
             tf.set_text("Idle");
             match state{
-                Status::Off=>info.set_text("Play music in VLC and hold your TF2 voice key.\nOnly VLC audio goes to the virtual mic."),
+                Status::Off=>info.set_text("Play music in VLC and hold your TF2 voice key.\nEnable Mic adds your default input."),
                 Status::Live(a,b)=>{vlc.set_text(a);tf.set_text(b);info.set_text("Wait for Game mic to connect, then hold your TF2 voice key to transmit.");}
                 Status::Error(e)=>info.set_text(&e)
             }
