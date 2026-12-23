@@ -23,9 +23,11 @@ enum Request {
     Start(bool),
     Stop,
     FadeTo(i32),
+    FinishFade,
     Settings(bool, i32, bool, i32),
 }
 enum Status {
+    Progress(i32, f64),
     Off,
     Live(&'static str, &'static str),
     Error(String),
@@ -40,7 +42,7 @@ fn worker(rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Status>) {
     let mut target = 85;
     let mut next_scan = Instant::now();
     loop {
-        let req = if active.is_some() {
+        let req = if active.is_some() || fade.is_some() {
             rx.recv_timeout(if fade.is_some() {
                 Duration::from_millis(40)
             } else {
@@ -69,14 +71,13 @@ fn worker(rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Status>) {
                     continue;
                 }
             },
+            Ok(Request::FinishFade) => {
+                fade = None;
+                volume = target.into();
+            }
             Ok(Request::FadeTo(v)) => {
                 target = v;
-                if active.is_some() {
-                    fade = Some(Fade::step(fade, volume, target, Instant::now()));
-                } else {
-                    volume = target.into();
-                    continue;
-                }
+                fade = Some(Fade::step(fade, volume, target, Instant::now()));
             }
             Ok(Request::Settings(m, v, enabled, input)) => {
                 voice = input;
@@ -103,15 +104,18 @@ fn worker(rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Status>) {
             }
             _ => {}
         }
-        if let Some(route) = active.as_mut() {
-            let now = Instant::now();
-            let adjusting = fade.is_some();
-            if let Some(f) = fade {
-                volume = f.value(now);
-                if f.done(now) {
-                    fade = None;
-                }
+        let now = Instant::now();
+        let adjusting = fade.is_some();
+        if let Some(f) = fade {
+            volume = f.value(now);
+            if f.done(now) {
+                fade = None;
             }
+        }
+        if adjusting {
+            let _ = tx.send(Status::Progress(target, volume));
+        }
+        if let Some(route) = active.as_mut() {
             let update = if adjusting && now < next_scan {
                 match route.music_level(volume) {
                     Ok(()) => continue,
@@ -219,7 +223,10 @@ fn ui(
     };
     let saved = read("level");
     let voice_saved = read("microphone");
+    // Keep the requested value separate from the displayed audio position.
+    let target = gtk::Adjustment::new(saved.into(), 0., 100., 1., 10., 0.);
     level.set_value(saved as f64);
+    level.set_round_digits(-1);
     let _ = tx.send(Request::Settings(false, saved, false, voice_saved));
     level.set_hexpand(true);
     let val = label(&format!("{saved}%"), "level");
@@ -275,7 +282,7 @@ fn ui(
     let settings = {
         let widgets = (
             monitor.downgrade(),
-            level.downgrade(),
+            target.downgrade(),
             mic.downgrade(),
             voice.downgrade(),
         );
@@ -297,9 +304,27 @@ fn ui(
         }
     };
     let shortcut = std::rc::Rc::new(std::cell::Cell::new(false));
-    for (scale, display, key, channel) in [
-        (&level, val, "level", "music"),
-        (&voice, voice_val, "microphone", "microphone"),
+    let rendering = std::rc::Rc::new(std::cell::Cell::new(false));
+    let manual_target = target.clone();
+    let finish = tx.clone();
+    let updating = rendering.clone();
+    level.connect_value_changed(move |slider| {
+        let rounded = slider.value().round();
+        val.set_label(&format!("{rounded:.0}%"));
+        if !updating.get() {
+            if manual_target.value() == rounded {
+                let _ = finish.send(Request::FinishFade);
+            } else {
+                manual_target.set_value(rounded);
+            }
+        }
+    });
+    voice.connect_value_changed(move |slider| {
+        voice_val.set_label(&format!("{}%", slider.value() as i32));
+    });
+    for (scale, key, channel) in [
+        (target.clone(), "level", "music"),
+        (voice.adjustment(), "microphone", "microphone"),
     ] {
         let refresh = settings.clone();
         let config = config.clone();
@@ -325,7 +350,7 @@ fn ui(
             {
                 eprintln!("Cannot save level: {e}");
             }
-            display.set_label(&format!("{v}%"));
+
             if from_shortcut.get() {
                 let _ = commands.send(Request::FadeTo(v));
             } else {
@@ -334,7 +359,7 @@ fn ui(
         });
     }
     let initial_level = level.clone();
-    if let Err(e) = shortcuts::register(app, &level, shortcut) {
+    if let Err(e) = shortcuts::register(app, &target, shortcut) {
         eprintln!("KDE shortcuts unavailable: {e}");
     } else {
         head.insert_child_after(&label("Ctrl+−   Ctrl+=", "muted"), Some(&gain));
@@ -391,9 +416,22 @@ fn ui(
         });
     });
     let start = go.clone();
-    let timer = glib::timeout_add_local(Duration::from_millis(90), move || {
+    let timer = glib::timeout_add_local(Duration::from_millis(20), move || {
         while let Ok(state) = rx.try_recv() {
+            if let Status::Progress(goal, value) = state {
+                if target.value() as i32 == goal {
+                    rendering.set(true);
+                    level.set_value(value);
+                    rendering.set(false);
+                }
+                continue;
+            }
             let live = matches!(state, Status::Live(..));
+            if !live {
+                rendering.set(true);
+                level.set_value(target.value());
+                rendering.set(false);
+            }
             go.block_signal(&hook);
             go.set_active(live);
             go.unblock_signal(&hook);
@@ -414,6 +452,7 @@ fn ui(
             vlc.set_text("Idle");
             tf.set_text("Idle");
             match state {
+                Status::Progress(..) => unreachable!(),
                 Status::Off => info.set_text(if remote.is_active() { RADIO } else { HELP }),
                 Status::Live(a, b) => {
                     vlc.set_text(a);

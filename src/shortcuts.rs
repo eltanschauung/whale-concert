@@ -26,7 +26,7 @@ fn call(
 }
 pub fn register(
     app: &gtk::Application,
-    level: &gtk::Scale,
+    level: &gtk::Adjustment,
     shortcut: std::rc::Rc<std::cell::Cell<bool>>,
 ) -> Result<(), glib::Error> {
     let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)?;

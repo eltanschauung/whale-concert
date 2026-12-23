@@ -33,7 +33,7 @@ Run `cargo test --release --locked` for routing selectors. From the checkout roo
 
 ## Mic level
 
-On KDE Plasma, hold Ctrl and press = to raise Mic level or - to lower it. Each press changes the music target by five percentage points. During routing the sound fades to the target over one second. Each additional press during a fade adds one second to its deadline and changes the target by another five points in the chosen direction. The slider displays the target immediately. Drag it to override the fade. Shortcuts can be reassigned in System Settings → Shortcuts → Whale Concert. They may take precedence over zoom shortcuts in other apps. No special mouse permissions are required.
+On KDE Plasma, hold Ctrl and press = to raise Mic level or - to lower it. Each press changes the music target by five percentage points. During routing the sound fades to the target over one second. Each additional press during a fade adds one second to its deadline and changes the target by another five points in the chosen direction. The slider and rounded percentage follow the fade. Drag it to override the fade. Shortcuts can be reassigned in System Settings → Shortcuts → Whale Concert. They may take precedence over zoom shortcuts in other apps. No special mouse permissions are required.
 
 The app saves music and microphone levels in `level` and `microphone` under `$XDG_CONFIG_HOME/whale-concert` (normally `~/.config/whale-concert`). Each defaults to 85%. Routing stays off at startup unless explicitly requested with WHALE_CONCERT_START.
 
