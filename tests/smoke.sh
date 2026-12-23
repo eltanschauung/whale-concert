@@ -35,7 +35,7 @@ if [[ ${WHALE_TEST_FADE:-0} == 1 ]]; then
   python3 tests/fade.py
   exit
 fi
-ffmpeg -loglevel error -f lavfi -i 'sine=frequency=997:duration=65' "$t/test.wav"
+ffmpeg -loglevel error -f lavfi -i 'sine=frequency=997:duration=100' "$t/test.wav"
 target/release/whale-concert &
 app=$!
 sleep 2
@@ -48,7 +48,7 @@ pacat --client-name=tf_linux64 --playback --raw </dev/zero &
 PULSE_PROP='application.process.binary=steam node.dont-reconnect=true' parec --latency-msec=40 --client-name=steam --stream-name='Capture Stream' --raw --format=s16le --channels=1 --rate=24000 >"$t/game" &
 parec --latency-msec=40 --client-name=Unrelated --raw > /dev/null &
 sleep 1
-cvlc -I dummy --extraintf=dbus --no-one-instance --aout=pulse --play-and-exit "$t/test.wav" >"$t/vlc.log" 2>&1 &
+cvlc --ignore-config -I dummy --extraintf=dbus --no-one-instance --aout=pulse --play-and-exit "$t/test.wav" >"$t/vlc.log" 2>&1 &
 sleep 3
 check(){
   pactl -f json list sink-inputs >"$t/players"
@@ -122,9 +122,13 @@ cat >"$t/bin/ssh" <<'SCRIPT'
 if [[ "$*" == *source_micspam.track* ]]; then
     exec cat >> "$XDG_RUNTIME_DIR/announced"
 fi
+if [[ "$*" == *source_micspam.rtv* ]]; then
+    cmd="${!#}"
+    exec bash -c "${cmd/\~\/Steam\/steamapps\/common\/Team Fortress 2 Dedicated Server\/tf\/addons\/sourcemod\/data/$XDG_RUNTIME_DIR}"
+fi
 [[ "$*" == *micspam-27015.sock* ]] || exit 1
 printf READY
-exec cat > "$XDG_RUNTIME_DIR/broadcast"
+exec cat >> "$XDG_RUNTIME_DIR/broadcast"
 SCRIPT
 chmod +x "$t/bin/ssh"
 PATH="$t/bin:$PATH" WHALE_CONCERT_SOURCETV=1 target/release/whale-concert &
@@ -150,6 +154,37 @@ def amplitude(f):
 print("Broadcast", amplitude(997), amplitude(433))
 assert amplitude(997) > 100 and amplitude(433) < 30
 PYTEST
+# Exercise the real watcher and VLC MPRIS without contacting Kogasa.
+rtv_event(){
+    printf '%s\n' "$1" >"$t/rtv.tmp"
+    mv "$t/rtv.tmp" "$t/source_micspam.rtv"
+}
+vlc_state(){
+    gdbus call --session --dest org.mpris.MediaPlayer2.vlc --object-path /org/mpris/MediaPlayer2 --method org.freedesktop.DBus.Properties.Get org.mpris.MediaPlayer2.Player PlaybackStatus
+}
+rtv_event "pause 17"
+sleep 1
+vlc_state | grep Paused
+before=$(stat -c %s "$t/broadcast")
+rtv_event "join 18"
+sleep 1
+vlc_state | grep Paused
+test "$before" = "$(stat -c %s "$t/broadcast")"
+rtv_event "join 17"
+sleep 4
+vlc_state | grep Playing
+test "$before" -lt "$(stat -c %s "$t/broadcast")"
+test "$(wc -l <"$t/announced")" -eq 3
+rtv_event "pause 19"
+sleep 1
+vlc_state | grep Paused
+"$t/ui" 190 470
+sleep 1
+rtv_event "join 19"
+sleep 1
+vlc_state | grep Paused
+check off
+echo "RTV playback checks passed"
 "$t/ui"
 sleep 1
 check off

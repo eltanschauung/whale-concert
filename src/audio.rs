@@ -164,7 +164,10 @@ pub struct Route {
     links: crate::links::Links,
 }
 impl Route {
-    pub fn start(remote: bool) -> Result<Self> {
+    pub fn start(
+        remote: bool,
+        cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<Self> {
         cleanup_modules()?;
         let mut route = Self::default();
         module(&[
@@ -188,7 +191,7 @@ impl Route {
         wait_for(true, "whale_concert_mix")?;
         route.music = mix_input(TAP, "Music")?;
         if remote {
-            route.broadcast = Some(crate::broadcast::Broadcast::start()?);
+            route.broadcast = Some(crate::broadcast::Broadcast::start(cancelled)?);
             return Ok(route);
         }
         module(&[
@@ -346,8 +349,7 @@ impl Route {
             _ => "Waiting for audio",
         };
         let tf = if let Some(stream) = self.broadcast.as_mut() {
-            stream.check()?;
-            "Kogasa SourceTV"
+            stream.check()?
         } else if self.sync(false, false)?.0 {
             "Connected"
         } else {

@@ -127,7 +127,10 @@ fn post(title: &str, artist: &str, color: &str) -> bool {
     child.wait().is_ok_and(|s| s.success()) && wrote
 }
 
-pub fn watch(stop: mpsc::Receiver<()>) {
+pub fn watch(
+    stop: mpsc::Receiver<()>,
+    transmitting: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
     let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
         return;
     };
@@ -136,6 +139,10 @@ pub fn watch(stop: mpsc::Receiver<()>) {
         stop.recv_timeout(Duration::from_millis(250)),
         Err(mpsc::RecvTimeoutError::Timeout)
     ) {
+        if !transmitting.load(std::sync::atomic::Ordering::Acquire) {
+            track.since = None;
+            continue;
+        }
         let Some(Song {
             key,
             title,
@@ -157,7 +164,9 @@ pub fn watch(stop: mpsc::Receiver<()>) {
             if !matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty)) {
                 return;
             }
-            if metadata(&bus).is_some_and(|s| s.playing && s.key == track.key) {
+            if transmitting.load(std::sync::atomic::Ordering::Acquire)
+                && metadata(&bus).is_some_and(|s| s.playing && s.key == track.key)
+            {
                 track.sent = post(&title, &artist, color);
             }
             track.since = None;

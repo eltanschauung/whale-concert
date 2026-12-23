@@ -19,26 +19,103 @@ while True:
     if not data: break
     s.sendall(data)
 '"#;
+use crate::rtv::{self, Event};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+pub fn ssh(cmd: &str) -> Command {
+    let mut ssh = Command::new("ssh");
+    ssh.args([
+        "-T",
+        "-oBatchMode=yes",
+        "-oStrictHostKeyChecking=yes",
+        "-oConnectTimeout=5",
+        "-oServerAliveInterval=3",
+        "-oServerAliveCountMax=2",
+        "-oClearAllForwardings=yes",
+        "kogasa@kogasa.tf",
+        cmd,
+    ]);
+    ssh
+}
 pub struct Broadcast {
-    ssh: Child,
+    stream: Option<Stream>,
+    watch: rtv::Watch,
+    paused: Option<rtv::Pause>,
     tracks: Option<mpsc::Sender<()>>,
+    cancelled: Arc<AtomicBool>,
+    transmitting: Arc<AtomicBool>,
+}
+impl Broadcast {
+    pub fn start(cancelled: Arc<AtomicBool>) -> Result<Self, String> {
+        let watch = rtv::Watch::start()?;
+        let stream = Stream::connect()?.capture()?;
+        let (stop, rx) = mpsc::channel();
+        let transmitting = Arc::new(AtomicBool::new(true));
+        let active = transmitting.clone();
+        thread::spawn(move || crate::tracks::watch(rx, active));
+        Ok(Self {
+            stream: Some(stream),
+            watch,
+            paused: None,
+            tracks: Some(stop),
+            cancelled,
+            transmitting,
+        })
+    }
+    pub fn check(&mut self) -> Result<&'static str, String> {
+        while let Some((event, received)) = self.watch.next()? {
+            match event {
+                Event::Pause(vote) if self.stream.is_some() => {
+                    self.transmitting.store(false, Ordering::Release);
+                    self.stream.take();
+                    self.paused = Some(rtv::Pause::begin(vote)?);
+                }
+                Event::Join(vote)
+                    if self
+                        .paused
+                        .as_ref()
+                        .is_some_and(|p| p.matches(vote, received)) =>
+                {
+                    let pause = self.paused.take().unwrap();
+                    pause.check_track()?;
+                    let stream = Stream::connect()?;
+                    if self.cancelled.load(Ordering::Acquire) {
+                        return Err("Auto-resume cancelled.".into());
+                    }
+                    pause.check_track()?;
+                    let stream = stream.capture()?;
+                    pause.resume()?;
+                    self.stream = Some(stream);
+                    self.transmitting.store(true, Ordering::Release);
+                }
+                _ => {}
+            }
+        }
+        if let Some(p) = &self.paused {
+            p.check()?;
+            return Ok(rtv::WAITING);
+        }
+        self.stream.as_mut().ok_or("No broadcast")?.check()?;
+        Ok("Kogasa SourceTV")
+    }
+}
+impl Drop for Broadcast {
+    fn drop(&mut self) {
+        self.tracks.take();
+        self.stream.take();
+    }
+}
+
+struct Stream {
+    ssh: Child,
     capture: Option<Child>,
     pump: Option<thread::JoinHandle<()>>,
 }
-impl Broadcast {
-    pub fn start() -> Result<Self, String> {
-        let ssh = Command::new("ssh")
-            .args([
-                "-T",
-                "-oBatchMode=yes",
-                "-oStrictHostKeyChecking=yes",
-                "-oConnectTimeout=5",
-                "-oServerAliveInterval=3",
-                "-oServerAliveCountMax=2",
-                "-oClearAllForwardings=yes",
-                "kogasa@kogasa.tf",
-                RECEIVER,
-            ])
+impl Stream {
+    fn connect() -> Result<Self, String> {
+        let ssh = ssh(RECEIVER)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -46,7 +123,7 @@ impl Broadcast {
         let mut live = Self {
             ssh,
             capture: None,
-            tracks: None,
+
             pump: None,
         };
         let mut output = live.ssh.stdout.take().unwrap();
@@ -58,6 +135,10 @@ impl Broadcast {
         if rx.recv_timeout(Duration::from_secs(8)) != Ok(true) {
             return Err("Kogasa unavailable. Check SSH and the SourceTV plugin.".into());
         }
+        Ok(live)
+    }
+    fn capture(mut self) -> Result<Self, String> {
+        let live = &mut self;
         let mut capture = Command::new("parec")
             .args([
                 "--device=whale_concert_mix.monitor",
@@ -81,10 +162,7 @@ impl Broadcast {
             let mut frame = [0u8; 960];
             while input.read_exact(&mut frame).is_ok() && sink.write_all(&frame).is_ok() {}
         }));
-        let (stop, rx) = mpsc::channel();
-        live.tracks = Some(stop);
-        thread::spawn(move || crate::tracks::watch(rx));
-        Ok(live)
+        Ok(self)
     }
     pub fn check(&mut self) -> Result<(), String> {
         if matches!(self.ssh.try_wait(), Ok(None))
@@ -96,9 +174,8 @@ impl Broadcast {
         }
     }
 }
-impl Drop for Broadcast {
+impl Drop for Stream {
     fn drop(&mut self) {
-        self.tracks.take();
         if let Some(mut c) = self.capture.take() {
             let _ = c.kill();
             let _ = c.wait();

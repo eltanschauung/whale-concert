@@ -7,6 +7,7 @@ use std::time::Instant;
 mod history;
 mod links;
 mod palette;
+mod rtv;
 mod shortcuts;
 mod tracks;
 use audio::Route;
@@ -16,11 +17,15 @@ use gtk::{
     glib,
     prelude::*,
 };
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::{sync::mpsc, thread, time::Duration};
 
 enum Request {
     Quit,
-    Start(bool),
+    Start(bool, Arc<AtomicBool>),
     Stop,
     FadeTo(i32),
     FinishFade,
@@ -64,13 +69,15 @@ fn worker(rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Status>) {
                 });
                 continue;
             }
-            Ok(Request::Start(remote)) if active.is_none() => match Route::start(remote) {
-                Ok(route) => active = Some(route),
-                Err(e) => {
-                    let _ = tx.send(Status::Error(e));
-                    continue;
+            Ok(Request::Start(remote, cancelled)) if active.is_none() => {
+                match Route::start(remote, cancelled) {
+                    Ok(route) => active = Some(route),
+                    Err(e) => {
+                        let _ = tx.send(Status::Error(e));
+                        continue;
+                    }
                 }
-            },
+            }
             Ok(Request::FinishFade) => {
                 fade = None;
                 volume = target.into();
@@ -401,6 +408,9 @@ fn ui(
     if std::env::var_os("WHALE_CONCERT_SOURCETV").is_some() {
         remote.set_active(true);
     }
+    let cancel = Arc::new(AtomicBool::new(false));
+    let shutdown_cancel = cancel.clone();
+    app.connect_shutdown(move |_| shutdown_cancel.store(true, Ordering::Release));
     let hook = go.connect_toggled(move |b| {
         b.set_sensitive(false);
         switch.set_sensitive(false);
@@ -410,8 +420,10 @@ fn ui(
             "Restoring audio…"
         });
         let _ = sender.send(if b.is_active() {
-            Request::Start(switch.is_active())
+            cancel.store(false, Ordering::Release);
+            Request::Start(switch.is_active(), cancel.clone())
         } else {
+            cancel.store(true, Ordering::Release);
             Request::Stop
         });
     });
@@ -437,27 +449,40 @@ fn ui(
             go.unblock_signal(&hook);
             go.set_sensitive(true);
             remote.set_sensitive(!live);
-            go.set_label(match (remote.is_active(), live) {
-                (true, true) => "Stop broadcast",
-                (true, false) => "Start broadcast",
-                (false, true) => "Stop routing",
-                (false, false) => "Start routing",
+            let waiting = matches!(state, Status::Live(_, rtv::WAITING));
+            go.set_label(if waiting {
+                "Cancel auto-resume"
+            } else {
+                match (remote.is_active(), live) {
+                    (true, true) => "Stop broadcast",
+                    (true, false) => "Start broadcast",
+                    (false, true) => "Stop routing",
+                    (false, false) => "Start routing",
+                }
             });
-            if live {
+            if live && !waiting {
                 badge.add_css_class("on")
             } else {
                 badge.remove_css_class("on")
             }
-            badge.set_text(if live { "ON" } else { "OFF" });
+            badge.set_text(if waiting {
+                "PAUSED"
+            } else if live {
+                "ON"
+            } else {
+                "OFF"
+            });
             vlc.set_text("Idle");
             tf.set_text("Idle");
             match state {
                 Status::Progress(..) => unreachable!(),
                 Status::Off => info.set_text(if remote.is_active() { RADIO } else { HELP }),
                 Status::Live(a, b) => {
-                    vlc.set_text(a);
+                    vlc.set_text(if waiting { "Paused" } else { a });
                     tf.set_text(b);
-                    info.set_text(if remote.is_active() {
+                    info.set_text(if waiting {
+                        "RTV passed. Join RED or BLU within two minutes to resume this song."
+                    } else if remote.is_active() {
                         RADIO
                     } else {
                         "Wait for Game mic to connect, then hold your TF2 voice key to transmit."
