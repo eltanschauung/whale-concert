@@ -33,7 +33,7 @@ Run `cargo test --release --locked` for routing selectors. From the checkout roo
 
 ## Mic level
 
-On KDE Plasma, hold Ctrl and press = to raise Mic level or - to lower it. The global shortcuts adjust by five percentage points while Whale Concert is open and can be reassigned in System Settings → Shortcuts → Whale Concert. They may take precedence over zoom shortcuts in other apps. No special mouse permissions are required.
+On KDE Plasma, hold Ctrl and press = to raise Mic level or - to lower it. Each press changes the music target by five percentage points. During routing the sound fades to the target over one second. Each additional press during a fade adds one second to its deadline and changes the target by another five points in the chosen direction. The slider displays the target immediately. Drag it to override the fade. Shortcuts can be reassigned in System Settings → Shortcuts → Whale Concert. They may take precedence over zoom shortcuts in other apps. No special mouse permissions are required.
 
 The app saves music and microphone levels in `level` and `microphone` under `$XDG_CONFIG_HOME/whale-concert` (normally `~/.config/whale-concert`). Each defaults to 85%. Routing stays off at startup unless explicitly requested with WHALE_CONCERT_START.
 
@@ -43,3 +43,5 @@ If you previously installed the Razer mouse rule, remove /etc/udev/rules.d/91-wh
 ## Local volume history
 
 Each Whale Concert slider or shortcut change adds a row to `volume_events` in `volume.sqlite3` beside the saved levels. Rows include Unix time in milliseconds, channel, new percentage, VLC volume percentage, title, artist and track position in milliseconds. VLC information comes from the primary VLC MPRIS instance. Missing values are NULL. Changes made in VLC itself do not create events. The database is local and has no automatic expiration.
+
+Run `WHALE_TEST_FADE=1 bash tests/smoke.sh` with Python GObject bindings installed to simulate KDE shortcut presses in an isolated session and check PipeWire volume and history.

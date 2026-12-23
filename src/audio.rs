@@ -85,7 +85,7 @@ fn mix_input(source: &str, label: &str) -> Result<String> {
         &format!("sink_input_properties=media.name=Whale_Concert_{label}"),
     ])
 }
-fn set_gain(module: &str, percent: i32) -> Result<()> {
+fn set_gain(module: &str, percent: f64) -> Result<()> {
     for _ in 0..15 {
         if let Some(index) = list("sink-inputs")?
             .iter()
@@ -100,7 +100,7 @@ fn set_gain(module: &str, percent: i32) -> Result<()> {
             pa(&[
                 "set-sink-input-volume",
                 &index.to_string(),
-                &format!("{percent}%"),
+                &format!("{percent:.3}%"),
             ])?;
             return Ok(());
         }
@@ -157,7 +157,7 @@ pub struct Route {
     monitor: Option<String>,
     input: Option<(String, String)>,
     music: String,
-    levels: [Option<i32>; 2],
+    levels: [Option<f64>; 2],
     broadcast: Option<crate::broadcast::Broadcast>,
     closed: bool,
     game: bool,
@@ -202,7 +202,15 @@ impl Route {
         pa(&["set-source-volume", MIC, "100%"])?;
         Ok(route)
     }
-    pub fn settings(&mut self, monitor: bool, level: i32, mic: bool, voice: i32) -> Result<()> {
+    pub fn music_level(&mut self, level: f64) -> Result<()> {
+        if self.levels[0] != Some(level) {
+            set_gain(&self.music, level)?;
+            self.levels[0] = Some(level);
+        }
+        Ok(())
+    }
+    pub fn settings(&mut self, monitor: bool, level: f64, mic: bool, voice: i32) -> Result<()> {
+        let voice = f64::from(voice);
         let source = if mic && self.broadcast.is_none() {
             Some(pa(&["get-default-source"])?)
         } else {
@@ -225,10 +233,7 @@ impl Route {
                 self.input = Some((name, id));
             }
         }
-        if self.levels[0] != Some(level) {
-            set_gain(&self.music, level)?;
-            self.levels[0] = Some(level);
-        }
+        self.music_level(level)?;
         if let Some((_, id)) = &self.input
             && self.levels[1] != Some(voice)
         {

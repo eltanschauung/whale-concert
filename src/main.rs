@@ -1,6 +1,9 @@
 mod audio;
 mod broadcast;
 mod cover;
+mod fade;
+use fade::Fade;
+use std::time::Instant;
 mod history;
 mod links;
 mod palette;
@@ -19,6 +22,7 @@ enum Request {
     Quit,
     Start(bool),
     Stop,
+    FadeTo(i32),
     Settings(bool, i32, bool, i32),
 }
 enum Status {
@@ -31,16 +35,25 @@ fn worker(rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Status>) {
     let mut voice = 85;
     let mut last_live = None;
     let mut active: Option<Route> = None;
-    let (mut monitor, mut volume, mut mic) = (false, 85, false);
+    let (mut monitor, mut volume, mut mic) = (false, 85.0, false);
+    let mut fade: Option<Fade> = None;
+    let mut target = 85;
+    let mut next_scan = Instant::now();
     loop {
         let req = if active.is_some() {
-            rx.recv_timeout(Duration::from_millis(400))
+            rx.recv_timeout(if fade.is_some() {
+                Duration::from_millis(40)
+            } else {
+                Duration::from_millis(400)
+            })
         } else {
             rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
         };
         match req {
             Ok(Request::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Ok(Request::Stop) => {
+                fade = None;
+                volume = target.into();
                 last_live = None;
                 let result = active.take().map(Route::stop).transpose();
                 let _ = tx.send(match result {
@@ -56,15 +69,30 @@ fn worker(rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Status>) {
                     continue;
                 }
             },
+            Ok(Request::FadeTo(v)) => {
+                target = v;
+                if active.is_some() {
+                    fade = Some(Fade::step(fade, volume, target, Instant::now()));
+                } else {
+                    volume = target.into();
+                    continue;
+                }
+            }
             Ok(Request::Settings(m, v, enabled, input)) => {
                 voice = input;
                 monitor = m;
                 mic = enabled;
-                volume = v;
+                if target != v {
+                    fade = None;
+                    target = v;
+                    volume = v.into();
+                }
                 // Avoid running a full graph scan for every pixel of slider travel.
                 if let Some(route) = active.as_mut()
-                    && let Err(e) = route.settings(m, v, enabled, input)
+                    && let Err(e) = route.settings(m, volume, enabled, input)
                 {
+                    fade = None;
+                    volume = target.into();
                     last_live = None;
                     if let Some(r) = active.take() {
                         let _ = r.stop();
@@ -76,10 +104,26 @@ fn worker(rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Status>) {
             _ => {}
         }
         if let Some(route) = active.as_mut() {
-            match route
-                .settings(monitor, volume, mic, voice)
-                .and_then(|_| route.update())
-            {
+            let now = Instant::now();
+            let adjusting = fade.is_some();
+            if let Some(f) = fade {
+                volume = f.value(now);
+                if f.done(now) {
+                    fade = None;
+                }
+            }
+            let update = if adjusting && now < next_scan {
+                match route.music_level(volume) {
+                    Ok(()) => continue,
+                    Err(e) => Err(e),
+                }
+            } else {
+                next_scan = now + Duration::from_millis(400);
+                route
+                    .settings(monitor, volume, mic, voice)
+                    .and_then(|_| route.update())
+            };
+            match update {
                 Ok((a, b)) => {
                     if last_live != Some((a, b)) {
                         last_live = Some((a, b));
@@ -87,6 +131,8 @@ fn worker(rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Status>) {
                     }
                 }
                 Err(e) => {
+                    fade = None;
+                    volume = target.into();
                     last_live = None;
                     if let Some(r) = active.take() {
                         let _ = r.stop();
@@ -250,6 +296,7 @@ fn ui(
             }
         }
     };
+    let shortcut = std::rc::Rc::new(std::cell::Cell::new(false));
     for (scale, display, key, channel) in [
         (&level, val, "level", "music"),
         (&voice, voice_val, "microphone", "microphone"),
@@ -257,6 +304,8 @@ fn ui(
         let refresh = settings.clone();
         let config = config.clone();
         let log = log.clone();
+        let from_shortcut = shortcut.clone();
+        let commands = tx.clone();
         scale.connect_value_changed(move |scale| {
             let v = scale.value() as i32;
             if log
@@ -277,11 +326,15 @@ fn ui(
                 eprintln!("Cannot save level: {e}");
             }
             display.set_label(&format!("{v}%"));
-            refresh();
+            if from_shortcut.get() {
+                let _ = commands.send(Request::FadeTo(v));
+            } else {
+                refresh();
+            }
         });
     }
     let initial_level = level.clone();
-    if let Err(e) = shortcuts::register(app, &level) {
+    if let Err(e) = shortcuts::register(app, &level, shortcut) {
         eprintln!("KDE shortcuts unavailable: {e}");
     } else {
         head.insert_child_after(&label("Ctrl+−   Ctrl+=", "muted"), Some(&gain));

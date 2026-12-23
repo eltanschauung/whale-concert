@@ -31,6 +31,10 @@ pactl load-module module-remap-source master=mic_feed.monitor source_name=test_m
 sleep .4
 pactl set-default-source test_mic
 test "$(pactl get-default-sink)" = test_output
+if [[ ${WHALE_TEST_FADE:-0} == 1 ]]; then
+  python3 tests/fade.py
+  exit
+fi
 ffmpeg -loglevel error -f lavfi -i 'sine=frequency=997:duration=65' "$t/test.wav"
 target/release/whale-concert &
 app=$!

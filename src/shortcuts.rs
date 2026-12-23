@@ -24,7 +24,11 @@ fn call(
         gio::Cancellable::NONE,
     )
 }
-pub fn register(app: &gtk::Application, level: &gtk::Scale) -> Result<(), glib::Error> {
+pub fn register(
+    app: &gtk::Application,
+    level: &gtk::Scale,
+    shortcut: std::rc::Rc<std::cell::Cell<bool>>,
+) -> Result<(), glib::Error> {
     let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)?;
     let slider = level.downgrade();
     let subscription = bus.subscribe_to_signal(
@@ -43,7 +47,9 @@ pub fn register(app: &gtk::Application, level: &gtk::Scale) -> Result<(), glib::
                 "levelDown" => -5.0,
                 _ => return,
             };
+            shortcut.set(true);
             level.set_value((level.value() + delta).clamp(0., 100.));
+            shortcut.set(false);
         },
     );
     let shutdown_bus = bus.clone();
