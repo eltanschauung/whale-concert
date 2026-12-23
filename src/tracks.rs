@@ -32,7 +32,16 @@ fn clean(s: &str, limit: usize) -> String {
     s[..s.floor_char_boundary(limit.min(s.len()))].to_owned()
 }
 
-fn metadata(bus: &gio::DBusConnection) -> Option<(String, String, String, bool)> {
+struct Song {
+    key: String,
+    title: String,
+    artist: String,
+    playing: bool,
+    art: String,
+    url: String,
+}
+
+fn metadata(bus: &gio::DBusConnection) -> Option<Song> {
     let state = crate::history::vlc(bus)?;
     let playing = state.lookup::<String>("PlaybackStatus").ok()?? == "Playing";
     let meta = glib::VariantDict::new(Some(&state.lookup_value("Metadata", None)?));
@@ -70,21 +79,33 @@ fn metadata(bus: &gio::DBusConnection) -> Option<(String, String, String, bool)>
         .flatten()
         .unwrap_or_default();
     let artist = clean(&artist.join(", "), 58);
-    Some((format!("{id}\n{url}\n{title}"), title, artist, playing))
+    let art = meta
+        .lookup::<String>("mpris:artUrl")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    Some(Song {
+        key: format!("{id}\n{url}\n{title}"),
+        title,
+        artist,
+        playing,
+        art,
+        url,
+    })
 }
 
-// Only the two display fields leave the PC. Never interpolate tags into shell commands.
+// Only the title, artist and palette name leave the PC. Never interpolate tags into shell commands.
 const POST: &str = r#"exec python3 -c '
 import os,sys,tempfile,time
 d=os.path.expanduser("~/Steam/steamapps/common/Team Fortress 2 Dedicated Server/tf/addons/sourcemod/data")
 body=sys.stdin.buffer.read(256)
-if not body or body.count(b"\n")!=2: sys.exit(1)
+if not body or body.count(b"\n")!=3: sys.exit(1)
 with tempfile.NamedTemporaryFile(dir=d,delete=False) as f:
     f.write((str(int(time.time()))+"\n").encode()+body)
 os.replace(f.name,os.path.join(d,"source_micspam.track"))
 '"#;
 
-fn post(title: &str, artist: &str) -> bool {
+fn post(title: &str, artist: &str, color: &str) -> bool {
     let Ok(mut child) = Command::new("ssh")
         .args([
             "-T",
@@ -102,7 +123,7 @@ fn post(title: &str, artist: &str) -> bool {
     else {
         return false;
     };
-    let wrote = writeln!(child.stdin.take().unwrap(), "{title}\n{artist}").is_ok();
+    let wrote = writeln!(child.stdin.take().unwrap(), "{title}\n{artist}\n{color}").is_ok();
     child.wait().is_ok_and(|s| s.success()) && wrote
 }
 
@@ -115,7 +136,15 @@ pub fn watch(stop: mpsc::Receiver<()>) {
         stop.recv_timeout(Duration::from_millis(250)),
         Err(mpsc::RecvTimeoutError::Timeout)
     ) {
-        let Some((key, title, artist, playing)) = metadata(&bus) else {
+        let Some(Song {
+            key,
+            title,
+            artist,
+            playing,
+            art,
+            url,
+        }) = metadata(&bus)
+        else {
             track.since = None;
             continue;
         };
@@ -124,7 +153,13 @@ pub fn watch(stop: mpsc::Receiver<()>) {
             continue;
         }
         if track.playing(key, Instant::now()) {
-            track.sent = post(&title, &artist);
+            let color = crate::cover::color(&art, &url);
+            if !matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                return;
+            }
+            if metadata(&bus).is_some_and(|s| s.playing && s.key == track.key) {
+                track.sent = post(&title, &artist, color);
+            }
             track.since = None;
         }
     }

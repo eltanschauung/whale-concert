@@ -134,7 +134,7 @@ sleep 3
 python3 - "$t/announced" <<'PY'
 import sys
 from pathlib import Path
-assert Path(sys.argv[1]).read_text() in ('test.wav\n\n', 'test\n\n')
+assert Path(sys.argv[1]).read_text() in ('test.wav\n\ngold\n', 'test\n\ngold\n')
 PY
 if pactl list short sources | grep -q whale_concert_mic; then exit 1; fi
 python3 - "$t/broadcast" <<'PYTEST'

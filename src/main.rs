@@ -1,7 +1,9 @@
 mod audio;
 mod broadcast;
+mod cover;
 mod history;
 mod links;
+mod palette;
 mod shortcuts;
 mod tracks;
 use audio::Route;
