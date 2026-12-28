@@ -25,6 +25,11 @@ During a SourceTV broadcast, Whale Concert reads VLC metadata over MPRIS. After 
 
 This optional mode requires an existing authorized SSH key and verified host for kogasa@kogasa.tf, Python 3 on the host and the Source Micspam plugin with its extension. It sends mono 24 kHz signed PCM from the music mix via SSH to the private socket for port 27015. The destination indicator confirms transport only. In TF2, run `sm_sourcemic` to check delivery, or type `mute` or `!mute` in chat for a personal 12-hour toggle. Set `WHALE_CONCERT_SOURCETV=1` to preselect this mode without starting a broadcast.
 
+Song changes detected through VLC insert a short break in SourceTV voice
+delivery so client buffers can drain. The broadcast keeps 300 ms of audio
+for track detection, then recovers the added gap gradually. Local monitoring
+is unaffected. This requires Source Micspam 1.4 or newer on the server.
+
 ## Install
 
 Use a current stable Rust toolchain and GTK 4.8 or newer. On Arch Linux the runtime and build tools include gtk4, pkgconf, libpulse, pipewire-audio, pipewire, coreutils, pipewire-pulse, wireplumber, vlc and vlc-plugin-pulse. From this directory run `./install.sh`. This installs the binary in ~/.local/bin and the launcher and icon under the user data directory.

@@ -48,7 +48,8 @@ pacat --client-name=tf_linux64 --playback --raw </dev/zero &
 PULSE_PROP='application.process.binary=steam node.dont-reconnect=true' parec --latency-msec=40 --client-name=steam --stream-name='Capture Stream' --raw --format=s16le --channels=1 --rate=24000 >"$t/game" &
 parec --latency-msec=40 --client-name=Unrelated --raw > /dev/null &
 sleep 1
-cvlc --ignore-config -I dummy --extraintf=dbus --no-one-instance --aout=pulse --play-and-exit "$t/test.wav" >"$t/vlc.log" 2>&1 &
+cp "$t/test.wav" "$t/next.wav"
+cvlc --ignore-config -I dummy --extraintf=dbus --no-one-instance --aout=pulse --play-and-exit "$t/test.wav" "$t/next.wav" >"$t/vlc.log" 2>&1 &
 sleep 3
 check(){
   pactl -f json list sink-inputs >"$t/players"
@@ -175,6 +176,15 @@ sleep 4
 vlc_state | grep Playing
 test "$before" -lt "$(stat -c %s "$t/broadcast")"
 test "$(wc -l <"$t/announced")" -eq 3
+gdbus call --session --dest org.mpris.MediaPlayer2.vlc --object-path /org/mpris/MediaPlayer2 --method org.mpris.MediaPlayer2.Player.Next
+sleep 2
+python3 - "$t/broadcast" <<'PYTEST'
+import sys
+data = open(sys.argv[1], "rb").read()
+marker = bytes([1, 0, 255, 255]) * 240
+assert data.count(marker) == 13 and marker * 13 in data
+print("PASS one track drain after RTV and VLC next")
+PYTEST
 rtv_event "pause 19"
 sleep 1
 vlc_state | grep Paused

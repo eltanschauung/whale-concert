@@ -34,6 +34,7 @@ fn clean(s: &str, limit: usize) -> String {
 
 struct Song {
     key: String,
+    position_ms: u64,
     title: String,
     artist: String,
     playing: bool,
@@ -86,6 +87,13 @@ fn metadata(bus: &gio::DBusConnection) -> Option<Song> {
         .unwrap_or_default();
     Some(Song {
         key: format!("{id}\n{url}\n{title}"),
+        position_ms: state
+            .lookup::<i64>("Position")
+            .ok()
+            .flatten()
+            .unwrap_or(0)
+            .max(0) as u64
+            / 1000,
         title,
         artist,
         playing,
@@ -130,21 +138,25 @@ fn post(title: &str, artist: &str, color: &str) -> bool {
 pub fn watch(
     stop: mpsc::Receiver<()>,
     transmitting: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    boundaries: mpsc::Sender<Instant>,
 ) {
     let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
         return;
     };
     let mut track = Track::default();
+    let mut previous = None;
     while matches!(
         stop.recv_timeout(Duration::from_millis(250)),
         Err(mpsc::RecvTimeoutError::Timeout)
     ) {
         if !transmitting.load(std::sync::atomic::Ordering::Acquire) {
             track.since = None;
+            previous = None;
             continue;
         }
         let Some(Song {
             key,
+            position_ms,
             title,
             artist,
             playing,
@@ -158,6 +170,14 @@ pub fn watch(
         if !playing {
             track.since = None;
             continue;
+        }
+        // Metadata (especially artwork/title) can change without a new track.
+        let identity = key.rsplit_once('\n').unwrap().0;
+        if previous.as_deref() != Some(identity) {
+            if previous.is_some() && position_ms < 1000 {
+                let _ = boundaries.send(Instant::now() - Duration::from_millis(position_ms));
+            }
+            previous = Some(identity.to_owned());
         }
         if track.playing(key, Instant::now()) {
             let color = crate::cover::color(&art, &url);
