@@ -13,6 +13,8 @@ import os,socket
 s=socket.socket(socket.AF_UNIX)
 s.settimeout(5)
 s.connect(os.path.expanduser("~/.local/state/whale-concert/micspam-27015.sock"))
+# The game thread stops draining the socket during map loads.
+s.settimeout(30)
 os.write(1,b"READY")
 while True:
     data=os.read(0,4096)
@@ -160,7 +162,22 @@ impl Stream {
         live.capture = Some(capture);
         live.pump = Some(thread::spawn(move || {
             let mut frame = [0u8; 960];
-            while input.read_exact(&mut frame).is_ok() && sink.write_all(&frame).is_ok() {}
+            let mut last = std::time::Instant::now();
+            while input.read_exact(&mut frame).is_ok() {
+                let read = std::time::Instant::now();
+                if sink.write_all(&frame).is_err() {
+                    break;
+                }
+                let sent = std::time::Instant::now();
+                if sent.duration_since(last) >= Duration::from_millis(120) {
+                    eprintln!(
+                        "SourceTV stall: capture/scheduling={}ms SSH write={}ms",
+                        read.duration_since(last).as_millis(),
+                        sent.duration_since(read).as_millis()
+                    );
+                }
+                last = sent;
+            }
         }));
         Ok(self)
     }
