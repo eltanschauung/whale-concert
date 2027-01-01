@@ -30,7 +30,33 @@ delivery so client buffers can drain. The broadcast keeps 300 ms of audio
 for track detection, then recovers the added gap gradually. Local monitoring
 is unaffected. This requires Source Micspam 1.4 or newer on the server.
 
-## Install
+## Install on Ubuntu 24.04 or Linux Mint 22 (x86-64)
+
+Download the Debian package and SHA256SUMS from the [latest release](https://github.com/eltanschauung/whale-concert/releases/latest). In the download directory run
+
+```sh
+sha256sum --check SHA256SUMS
+sudo apt install ./whale-concert_0.1.0_amd64.deb
+```
+
+Open **Whale Concert** from the application menu or run `/usr/bin/whale-concert`. Use the distribution's VLC package so the app can find the PulseAudio output and MPRIS controls. The package requires the PipeWire desktop audio stack. If APT proposes removing your existing audio server, cancel and review the proposed changes. Sign out and back in if the audio stack was just installed.
+
+An older per-user install from `install.sh` can take precedence. Move its launcher from `~/.local/share/applications/io.github.eltanschauung.WhaleConcert.desktop` and binary from `~/.local/bin/whale-concert` aside if switching to the package. Settings and history stay under `~/.config/whale-concert`.
+
+Use the on-screen controls outside KDE Plasma. Kogasa broadcast is optional and requires separate authorization. Local routing needs no SSH credentials. Remove the package with `sudo apt remove whale-concert`.
+
+## Build the Debian package
+
+On Ubuntu 24.04, install a current stable Rust toolchain, then run
+
+```sh
+sudo apt install build-essential pkg-config libgtk-4-dev libsqlite3-dev dpkg-dev desktop-file-utils
+./package-deb.sh
+```
+
+Find the package in `target/`.
+
+## Install from source
 
 Use a current stable Rust toolchain and GTK 4.8 or newer. On Arch Linux the runtime and build tools include gtk4, pkgconf, libpulse, pipewire-audio, pipewire, coreutils, pipewire-pulse, wireplumber, vlc and vlc-plugin-pulse. From this directory run `./install.sh`. This installs the binary in ~/.local/bin and the launcher and icon under the user data directory.
 
