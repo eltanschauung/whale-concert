@@ -31,7 +31,16 @@ fn id(obj: &Value) -> u64 {
     obj["id"].as_u64().unwrap_or(u64::MAX)
 }
 fn link(a: u64, b: u64) -> Result<()> {
-    pw("pw-link", &["-w", &a.to_string(), &b.to_string()]).map(|_| ())
+    // PipeWire 1.0 (Ubuntu 24.04 / Mint 22) lacks pw-link --wait.
+    // Confirm the replacement before disconnecting the previous source.
+    pw("pw-link", &[&a.to_string(), &b.to_string()])?;
+    for _ in 0..10 {
+        if connected(&graph()?, a, b) {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    Err(format!("PipeWire did not connect ports {a} and {b}"))
 }
 fn disconnect(a: u64, b: u64) -> Result<()> {
     pw("pw-link", &["-d", &a.to_string(), &b.to_string()]).map(|_| ())
